@@ -2,6 +2,17 @@
 
 All changes to Printer Buddy, newest first.
 
+################################2026-11-28 intensivecarebear80 updater/ui-from-branch################################
+
+## The UI can be built straight from a fork's branch
+
+With `PB_UI_REPO=owner/repo` and `PB_UI_BRANCH=branch` in `printer-buddy.env`, updates download that branch of the fork and build the UI part from it the way its `tools/build.py` does (the files `tiers.json` lists for `PB_UI`, plus `LICENSE`, `NOTICE` and `TIER`), with no release needed. It only downloads again when the branch has a new commit. Without `PB_UI_BRANCH` the UI comes from releases as before. *Why:* a fork's release workflow may not run (its first run sat queued with no job), and a box running a fork shouldn't depend on it.
+
+Lines changed:
+- `app/core/updater.py` — 37 import `urllib.parse`; 247–287 `fetch_ui_branch()`; 290–296 `parts()` uses it when `PB_UI_BRANCH` and `PB_UI_REPO` are set
+
+################################end of entry################################
+
 ################################2026-11-28 intensivecarebear80 updater/ui-from-fork################################
 
 ## The UI can come from a fork
