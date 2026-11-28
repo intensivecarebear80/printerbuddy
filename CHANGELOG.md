@@ -2,6 +2,17 @@
 
 All changes to Printer Buddy, newest first.
 
+################################2026-11-28 intensivecarebear80 themes/fluidd-import-logo################################
+
+## The Fluidd/Mainsail import can leave the logo out
+
+`POST /api/printers/{id}/theme/import` takes `"logo": false` to import a theme without its logo picture (it defaults to `true`, as before). *Why:* the logo in a printer's theme folder is often Fluidd's or the printer maker's, not one that belongs next to Printer Buddy's name.
+
+Lines changed:
+- `app/main.py` — 666–667 read `logo` from the request; 701–702 skip the logo picture when it's `false`
+
+################################end of entry################################
+
 ################################2026-11-28 intensivecarebear80 themes/fluidd-import-labels################################
 
 ## Imported Fluidd button styles leave the Thermals sensor names alone
