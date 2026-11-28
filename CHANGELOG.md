@@ -2,6 +2,17 @@
 
 All changes to Printer Buddy, newest first.
 
+################################2026-11-28 intensivecarebear80 view/active-nozzle################################
+
+## "Nozzle" follows the nozzle in use
+
+The printer view's `nozzle` and `nozzle_target` (shown on the camera overlay, Quick View, the list card and the share page) now come from the active extruder (`toolhead.extruder`) instead of always the first one; a printer with one nozzle, or one that doesn't report it, still uses `extruder`. *Why:* on a Snapmaker U1 printing with T3 the overlay showed T0's 25° while T3 was at 130°.
+
+Lines changed:
+- `app/printers/moonraker.py` — 717–719 the active extruder, falling back to `extruder`; 775–777 use it for `nozzle` and `nozzle_target`
+
+################################end of entry################################
+
 ################################2026-11-28 intensivecarebear80 thermals/drivers-when-idle################################
 
 ## Driver temperatures show while the motors are off
