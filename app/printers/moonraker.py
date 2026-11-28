@@ -1115,7 +1115,8 @@ class MoonrakerClient:
             return (5, 0, obj)
         for obj in sorted(dict.fromkeys(["extruder", "heater_bed", *self.extras]), key=rank):
             st = self.status.get(obj)
-            if not isinstance(st, dict) or (obj.startswith(TEMP_ONLY_PREFIXES) and not isinstance(st.get("temperature"), (int, float))):
+            # a TMC2240 reports temperature null while its motor is off: keep it (shown as "—"), Fluidd does the same
+            if not isinstance(st, dict) or ((obj.startswith(TEMP_ONLY_PREFIXES) or obj in TEMP_ONLY) and "temperature" not in st):
                 continue
             is_fan = obj == "fan" or obj.startswith(FAN_PREFIXES)
             kind = ("fan" if is_fan else "heater" if "target" in st and not obj.startswith("temperature_fan ")
