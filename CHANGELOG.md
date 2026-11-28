@@ -9,7 +9,7 @@ All changes to Printer Buddy, newest first.
 The Fluidd/Mainsail theme import no longer applies button styles to the sensor names in Thermals (`.pb-tname`), which are buttons that look like labels. *Why:* an imported neon button style turned every sensor name into a button-shaped pill. Re-import the theme to pick this up.
 
 Lines changed:
-- `app/core/fluidd_theme.py` — 31–33 `BUTTON` leaves out `.pb-tname`
+- `app/core/fluidd_theme.py` — 30–32 `BUTTON` leaves out `.pb-tname`
 
 ################################end of entry################################
 
