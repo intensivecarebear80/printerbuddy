@@ -32,7 +32,7 @@ Lines changed:
 
 Lines changed:
 - `app/core/fluidd_theme.py` — new: the custom.css translator
-- `app/main.py` — 638–728 `FLUIDD_SOURCES`, `_printer_file()` and `printer_theme_import()`; 1977 the route
+- `app/main.py` — 638–728 `FLUIDD_SOURCES`, `_printer_file()` and `printer_theme_import()`; 1980 the route
 
 ################################end of entry################################
 
