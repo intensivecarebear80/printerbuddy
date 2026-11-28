@@ -2,6 +2,17 @@
 
 All changes to Printer Buddy, newest first.
 
+################################2026-11-28 intensivecarebear80 thermals/drivers-when-idle################################
+
+## Driver temperatures show while the motors are off
+
+A TMC2240 driver reports its temperature as null while its motor is off; it now stays in the temperature list (shown as "—") instead of being left out until the motors are enabled, as Fluidd does. A driver, probe or `z_thermal_adjust` is only left out when it has no temperature field at all. *Why:* on a Snapmaker U1 the X and Y driver temperatures never appeared while the printer was idle.
+
+Lines changed:
+- `app/printers/moonraker.py` — 1125–1126 keep a driver whose temperature is null
+
+################################end of entry################################
+
 ################################2026-11-28 intensivecarebear80 thermals/order-and-drivers################################
 
 ## Temperatures in a set order, plus stepper driver and probe temperatures
