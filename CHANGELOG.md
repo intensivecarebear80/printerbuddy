@@ -2,6 +2,17 @@
 
 All changes to Printer Buddy, newest first.
 
+################################2026-11-28 intensivecarebear80 ai/models-from-main-repo################################
+
+## A fork downloads AI models from the main repo
+
+When the Printer Buddy folder's `origin` is a fork, AI models are downloaded from `printer-buddy/printer-buddy`'s releases instead of the fork's. *Why:* a fork has no `ai-*` releases, so pointing a box at a fork turned AI failure detection off ("no 'ai-heavy-*' release found").
+
+Lines changed:
+- `app/ai/model_download.py` — 30–32 use the main repo when `origin` is a fork
+
+################################end of entry################################
+
 ################################2026-11-28 intensivecarebear80 updater/ui-from-branch################################
 
 ## The UI can be built straight from a fork's branch
