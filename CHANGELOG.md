@@ -2,6 +2,17 @@
 
 All changes to Printer Buddy, newest first.
 
+################################2026-11-28 intensivecarebear80 themes/custom-logo################################
+
+## Your own logo, uploaded from a device
+
+`PUT /api/ui/logo` with a PNG, JPEG, GIF, WebP or SVG picture (up to 5 MB) as the body saves it as this box's logo, `GET /api/ui/logo` serves it (with the same no-scripts headers as theme files) and `DELETE /api/ui/logo` removes it. It's kept in its own `logo` folder next to the theme's and saved as the `ui_logo` setting, so picking, importing or clearing a theme leaves it alone; `GET /api/ui/theme` now also returns `logo`. *Why:* a logo of your own without packaging a theme or putting it in a printer's Fluidd folder.
+
+Lines changed:
+- `app/main.py` — 734–774 `LOGO_DIR`, `LOGO_TYPES`, `LOGO_MAX` and `ui_logo()`; 781 `ui_theme` returns `logo`; 2021 the route
+
+################################end of entry################################
+
 ################################2026-11-28 intensivecarebear80 themes/fluidd-import-logo################################
 
 ## The Fluidd/Mainsail import can leave the logo out

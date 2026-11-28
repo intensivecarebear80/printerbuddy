@@ -731,13 +731,54 @@ async def printer_theme_import(request: Request):
     return JSONResponse({"theme": theme, "report": {**report, "files": len(got)}})
 
 
+# Your own logo, uploaded from a device: kept apart from the theme so picking or importing a theme leaves it alone
+LOGO_DIR = THEME_DIR.parent / "logo"
+LOGO_TYPES = {"image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp", "image/svg+xml": ".svg"}
+LOGO_MAX = 5_000_000
+
+
+async def ui_logo(request: Request):
+    name = store.settings().get("ui_logo") or ""
+    if request.method == "GET":
+        path = LOGO_DIR / name
+        if not name or "/" in name or not path.is_file():
+            return err("no logo", 404)
+        return FileResponse(path, headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff",
+                                           "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox"})
+    if request.method == "DELETE":
+        if LOGO_DIR.exists():
+            for f in LOGO_DIR.iterdir():
+                f.unlink()
+        store.save_settings({"ui_logo": ""})
+        return JSONResponse({"logo": None})
+    ext = LOGO_TYPES.get((request.headers.get("content-type") or "").split(";")[0].strip().lower())
+    if not ext:
+        return err("the logo must be a PNG, JPEG, GIF, WebP or SVG picture")
+    if int(request.headers.get("content-length") or 0) > LOGO_MAX:
+        return err("the logo can be up to 5 MB")
+    data = bytearray()
+    async for chunk in request.stream():
+        data += chunk
+        if len(data) > LOGO_MAX:
+            return err("the logo can be up to 5 MB")
+    if not data:
+        return err("no picture sent")
+    LOGO_DIR.mkdir(parents=True, exist_ok=True)
+    for f in LOGO_DIR.iterdir():
+        f.unlink()
+    name = f"logo-{secrets.token_hex(4)}{ext}"   # a new name each time, so devices don't show a cached old one
+    (LOGO_DIR / name).write_bytes(bytes(data))
+    store.save_settings({"ui_logo": name})
+    return JSONResponse({"logo": name})
+
+
 async def ui_theme(request: Request):
     if request.method == "DELETE":
         if THEME_DIR.exists():
             for f in THEME_DIR.iterdir():
                 f.unlink()
         store.save_settings({"ui_theme": {}})
-    return JSONResponse({"theme": store.settings().get("ui_theme") or {}})
+    return JSONResponse({"theme": store.settings().get("ui_theme") or {}, "logo": store.settings().get("ui_logo") or None})
 
 
 async def ui_theme_file(request: Request):
@@ -1977,6 +2018,7 @@ _app = Starlette(routes=[
     Route("/api/ui/theme", ui_theme, methods=["GET", "DELETE"]),
     Route("/api/ui/themes", ui_themes),
     Route("/api/ui/theme/pick", ui_theme_pick, methods=["POST"]),
+    Route("/api/ui/logo", ui_logo, methods=["GET", "PUT", "DELETE"]),
     Route("/api/printers/{pid:int}/theme/import", printer_theme_import, methods=["POST"]),
     Route("/api/ui/theme/{name}", ui_theme_file),
     Route("/api/news", news),
