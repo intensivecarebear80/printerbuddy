@@ -2,6 +2,17 @@
 
 All changes to Printer Buddy, newest first.
 
+################################2026-11-28 intensivecarebear80 themes/fluidd-import-labels################################
+
+## Imported Fluidd button styles leave the Thermals sensor names alone
+
+The Fluidd/Mainsail theme import no longer applies button styles to the sensor names in Thermals (`.pb-tname`), which are buttons that look like labels. *Why:* an imported neon button style turned every sensor name into a button-shaped pill. Re-import the theme to pick this up.
+
+Lines changed:
+- `app/core/fluidd_theme.py` — 30–32 `BUTTON` leaves out `.pb-tname`
+
+################################end of entry################################
+
 ################################2026-11-28 intensivecarebear80 themes/fluidd-import################################
 
 ## Import a Fluidd or Mainsail theme from a printer
