@@ -45,6 +45,10 @@ SUBSCRIBE = {
 SENSOR_PREFIXES = ("temperature_sensor ", "temperature_fan ", "heater_generic ")
 FAN_PREFIXES = ("heater_fan ", "controller_fan ", "fan_generic ")
 EXTRA_HEATER = re.compile(r"extruder\d+")
+# other things that report a temperature: stepper drivers with a sensor (TMC2240), probe and frame sensors
+TEMP_ONLY_PREFIXES = ("tmc2240 ", "temperature_probe ")
+TEMP_ONLY = {"z_thermal_adjust"}
+CHAMBER = re.compile(r"chamber|cavity|enclosure|case", re.I)
 OUTPUT_PREFIXES = ("output_pin ", "led ", "neopixel ", "dotstar ", "pca9533 ", "pca9632 ")
 FSENSOR_PREFIXES = ("filament_switch_sensor ", "filament_motion_sensor ")
 MMU_FIELDS = ["enabled", "num_gates", "gate", "tool", "unit", "filament", "filament_pos", "action", "has_bypass", "is_in_print",
@@ -79,8 +83,11 @@ def _pretty(obj: str) -> str:
         return named[obj]
     if obj.startswith("extruder"):
         return f"Nozzle {obj[8:]}"
+    if obj.startswith("tmc"):   # "tmc2240 stepper_x" -> "X driver"
+        st = obj.split(" ", 1)[1] if " " in obj else obj
+        return f"{st.removeprefix('stepper_').replace('_', ' ').upper()} driver"
     name = obj.split(" ", 1)[1] if " " in obj else obj
-    return name.replace("_", " ").title()
+    return re.sub(r"\bMcu\b", "MCU", name.replace("_", " ").title())
 
 
 class AuthError(Exception):
@@ -313,9 +320,10 @@ class MoonrakerClient:
         except (RPCError, asyncio.TimeoutError):
             names = []
         self.extras = [n for n in names
-                       if n.startswith(SENSOR_PREFIXES + FAN_PREFIXES) or n == "fan" or EXTRA_HEATER.fullmatch(n)]
+                       if n.startswith(SENSOR_PREFIXES + FAN_PREFIXES + TEMP_ONLY_PREFIXES) or n in TEMP_ONLY or n == "fan"
+                       or EXTRA_HEATER.fullmatch(n)]
         for n in self.extras:
-            objects[n] = None
+            objects[n] = ["temperature"] if n.startswith(TEMP_ONLY_PREFIXES) or n in TEMP_ONLY else None
         if "exclude_object" in names:
             objects["exclude_object"] = None
         if "printer_notices" in names:
@@ -1091,9 +1099,23 @@ class MoonrakerClient:
     def sensors(self) -> list[dict]:
         out = []
         label = self.tool_heater_labels()
-        for obj in ["extruder", "heater_bed", *self.extras]:
+        def rank(obj):   # nozzles in order, the bed, chamber sensors, other heaters, everything else; fans last
+            if obj == "extruder" or EXTRA_HEATER.fullmatch(obj):
+                return (0, int(obj[8:] or 0), "")
+            if obj == "heater_bed":
+                return (1, 0, "")
+            if obj == "fan" or obj.startswith(FAN_PREFIXES):
+                return (6, 0, obj)
+            if obj.startswith(("temperature_sensor ", "heater_generic ", "temperature_fan ")) and CHAMBER.search(obj):
+                return (2, 0, obj)
+            if obj.startswith("heater_generic "):
+                return (3, 0, obj)
+            if obj.startswith("temperature_fan "):
+                return (4, 0, obj)
+            return (5, 0, obj)
+        for obj in sorted(dict.fromkeys(["extruder", "heater_bed", *self.extras]), key=rank):
             st = self.status.get(obj)
-            if not isinstance(st, dict):
+            if not isinstance(st, dict) or (obj.startswith(TEMP_ONLY_PREFIXES) and not isinstance(st.get("temperature"), (int, float))):
                 continue
             is_fan = obj == "fan" or obj.startswith(FAN_PREFIXES)
             kind = ("fan" if is_fan else "heater" if "target" in st and not obj.startswith("temperature_fan ")
