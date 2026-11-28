@@ -2,6 +2,17 @@
 
 All changes to Printer Buddy, newest first.
 
+################################2026-11-28 intensivecarebear80 updater/ui-from-fork################################
+
+## The UI can come from a fork
+
+`PB_UI_REPO=owner/repo` in `printer-buddy.env` makes updates take the UI part from that repo's own releases (a fork of print-buddy-ui) instead of the main repo's; the release name and checksum rules are the same. Without it nothing changes. *Why:* to run a fork's UI changes on a box.
+
+Lines changed:
+- `app/core/updater.py` — 147–159 `part_releases()` picks the releases to look in; 201 `fetch_part` uses it
+
+################################end of entry################################
+
 ################################2026-11-28 intensivecarebear80 mmu/u1-auto-refill################################
 
 ## Snapmaker U1: the MMU view reports Auto-Refill

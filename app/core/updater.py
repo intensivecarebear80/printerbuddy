@@ -144,6 +144,21 @@ def releases() -> list:
     return _releases
 
 
+_ui_releases: list | None = None
+
+
+def part_releases(name: str) -> list:
+    """Releases to look in for a part. PB_UI_REPO=owner/repo takes the UI from that repo's own releases (a fork's)."""
+    global _ui_releases
+    repo = env("PB_UI_REPO") if name == "ui" else ""
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
+        return releases()
+    if _ui_releases is None:
+        url = f"https://api.github.com/repos/{repo}/releases?per_page=100"
+        _ui_releases = json.load(urllib.request.urlopen(urllib.request.Request(url, headers=HDR), timeout=30))
+    return _ui_releases
+
+
 def _nums(v: str) -> list[int]:
     return [int(x) for x in v.lstrip("v").replace("-", ".").split(".") if x.isdigit()]
 
@@ -183,7 +198,7 @@ def missing_needs(rel: dict) -> list[str]:
 def fetch_part(name: str, asset: str, inner: str, dest: Path, quiet: bool = False) -> bool:
     ch = channel(name)
     try:
-        rels = releases()
+        rels = part_releases(name)
     except OSError as e:
         say(f"Couldn't get the {name} part ({e}), kept what was there.")
         return False
