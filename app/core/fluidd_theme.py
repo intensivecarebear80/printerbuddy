@@ -27,8 +27,9 @@ TITLE = ".bd-top h1, :is(#page, #home).bd .pb-card > header .pb-title"
 TOP = ".bd-top, .top"
 RAIL = ":is(#page, #home).bd .bd-rail"
 RAIL_BTN = ":is(#page, #home).bd .bd-rail button"
-# every ordinary button: not the rail's, not a panel title strip's, not the cards that are buttons (spools, theme cards, panel library)
-BUTTON = "button:not(.bd-rail button, .pb-card > header button, .pb-mmu-gate, .pb-thmcard, .bd-libgrid button)"
+# every ordinary button: not the rail's, not a panel title strip's, not the cards that are buttons (spools, theme cards, panel library),
+# not the sensor names in Thermals (buttons that look like labels)
+BUTTON = "button:not(.bd-rail button, .pb-card > header button, .pb-mmu-gate, .pb-thmcard, .bd-libgrid button, .pb-tname)"
 BTN_ON = ':is([aria-pressed="true"], [aria-current="true"], .on)'
 
 LOOK = re.compile(r"^(-webkit-)?(background(-[a-z]+)*|backdrop-filter|border(-[a-z]+)*|box-shadow|color|opacity|filter|"
