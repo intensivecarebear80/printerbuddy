@@ -2,6 +2,17 @@
 
 All changes to Printer Buddy, newest first.
 
+################################2026-11-28 intensivecarebear80 thermals/order-and-drivers################################
+
+## Temperatures in a set order, plus stepper driver and probe temperatures
+
+The temperature list is now ordered: the nozzles in number order (extruder, extruder1, extruder2…), the bed, chamber sensors (names with chamber, cavity, enclosure or case), other heaters, temperature fans, then every other sensor, then fans. It also includes stepper drivers that report a temperature (`tmc2240 …`, named "X driver", "Y driver"…, subscribed for `temperature` only and left out while they report none), `temperature_probe …` and `z_thermal_adjust`. "Mcu" in a sensor name shows as "MCU". *Why:* on a Snapmaker U1 the nozzles were split around the cavity sensor, and the XY driver temperatures that Fluidd shows were missing.
+
+Lines changed:
+- `app/printers/moonraker.py` — 48–51 the extra temperature objects and the chamber pattern; 86–88 driver names; 90 MCU; 321–326 subscribe to them; 1109–1124 order the list; 1124–1125 skip a driver with no temperature
+
+################################end of entry################################
+
 ################################2026-11-28 intensivecarebear80 themes/custom-logo################################
 
 ## Your own logo, uploaded from a device
