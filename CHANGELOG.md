@@ -2,6 +2,18 @@
 
 All changes to Printer Buddy, newest first.
 
+################################2026-11-28 intensivecarebear80 themes/fluidd-import################################
+
+## Import a Fluidd or Mainsail theme from a printer
+
+`POST /api/printers/{id}/theme/import` with `{"source": "fluidd"}` (or `"mainsail"`) reads that printer's theme folder through Moonraker (`config/.fluidd-theme` or `config/.theme`) and its saved UI settings, and turns them into this box's theme: the primary colour becomes the accent, dark or light becomes the mode, the background, logo and sidebar pictures are copied, and `custom.css` is translated by the new `app/core/fluidd_theme.py`. Fluidd and Mainsail are Vuetify apps, so their CSS styles Vuetify classes; the translator maps each rule's selector to the matching Printer Buddy part (`html`/`body` and their `::before`/`::after` overlays, panels, panel title strips, panel titles, the top bar, the side rail and its buttons, ordinary buttons with their hover, pressed and disabled looks), keeps only look properties (backgrounds, blur, borders, shadows, colours, opacity, fonts, transitions, animations; position and size only on overlays), keeps `@keyframes`, `@font-face` and `:root` variables, and drops everything else. Every `url()` must be a picture or font in the printer's config folder; those files are copied, and the result goes through the same `theme.css` checks as a theme from the list. The response says how many rules of each kind were kept and how many were left out. *Why:* the per-printer copy only took backgrounds and blur, and was removed; a translated import lets anyone reuse the Fluidd theme they already have.
+
+Lines changed:
+- `app/core/fluidd_theme.py` — new: the custom.css translator
+- `app/main.py` — 637–728 `FLUIDD_SOURCES`, `_printer_file()` and `printer_theme_import()`; 1977 the route
+
+################################end of entry################################
+
 ################################2026-11-28 sterling m overlay-fix-u1################################
 
 ## Nozzle temperature follows the tool that's printing
