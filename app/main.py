@@ -635,6 +635,99 @@ async def ui_theme_pick(request: Request):
     return JSONResponse({"theme": theme})
 
 
+# Import a Fluidd or Mainsail theme from a printer: source -> (theme folder in its config root, {our image: their file names}, label)
+FLUIDD_SOURCES = {
+    "fluidd": (".fluidd-theme", {"background": ("background",), "logo": ("sidebar-logo", "logo")}, "Fluidd"),
+    "mainsail": (".theme", {"background": ("main-background",), "logo": ("sidebar-logo",), "sidebar": ("sidebar-background",)}, "Mainsail"),
+}
+
+
+async def _printer_file(client, path: str, cap: int) -> bytes:
+    up = await client.read_file("config", path)
+    data = bytearray()
+    try:
+        async for chunk in up.chunks():
+            data += chunk
+            if len(data) > cap:
+                raise ValueError(f"{path} is too big")
+    finally:
+        up.close()
+    return bytes(data)
+
+
+async def printer_theme_import(request: Request):
+    """Translate a printer's Fluidd/Mainsail theme (colour, mode, images, custom.css) into this box's theme."""
+    from .core import fluidd_theme
+    client, e = _online_client(request)
+    if e:
+        return e
+    if not hasattr(client, "read_file"):
+        return err("this printer has no Fluidd or Mainsail")
+    source = str((await body(request)).get("source") or "fluidd")
+    if source not in FLUIDD_SOURCES:
+        return err("source must be fluidd or mainsail")
+    folder, images, label = FLUIDD_SOURCES[source]
+    try:
+        names = {f.get("filename", "") for f in (await client.rpc("server.files.get_directory", {"path": f"config/{folder}"},
+                                                                  timeout=10) or {}).get("files", [])}
+    except Exception:
+        names = set()
+    color = mode = None
+    with contextlib.suppress(Exception):
+        ui = (await client.rpc("server.database.get_item", {"namespace": source, "key": "uiSettings"}, timeout=10) or {}).get("value") or {}
+        t = ui.get("theme") or {} if source == "fluidd" else ui
+        color = t.get("color") if source == "fluidd" else ui.get("primary")
+        dark = t.get("isDark") if source == "fluidd" else {"dark": True, "light": False}.get(ui.get("mode"))
+        mode = None if dark is None else "dark" if dark else "light"
+    if not names and not color:
+        return err(f"no {label} theme found on this printer (nothing in config/{folder})", 404)
+    files: dict[str, str] = {}   # printer config path -> our file name
+
+    def keep(path: str, kinds) -> str | None:
+        if not path.lower().endswith(kinds) or not THEME_PATH.match(path.lstrip(".")):
+            return None
+        if path not in files:
+            if len(files) >= 20:
+                return None
+            files[path] = f"fl-{len(files)}{os.path.splitext(path)[1].lower()}"
+        return files[path]
+    theme = {"source": source, "name": f"{label} theme from {manager.rows.get(client.id, {}).get('name') or 'a printer'}"}
+    if mode:
+        theme["mode"] = mode
+    if isinstance(color, str) and THEME_COLOR.match(color.strip()):
+        theme["colors"] = {m: {"orange": color.strip()} for m in ("dark", "light")}
+    for part, bases in images.items():
+        hit = next((b + x for b in bases for x in THEME_IMG if b + x in names), None)
+        if hit:
+            theme[part] = keep(f"{folder}/{hit}", THEME_IMG)
+    report = {"kept": {}, "dropped": 0}
+    css = ""
+    try:
+        if "custom.css" in names:
+            raw = (await _printer_file(client, f"{folder}/custom.css", 500_000)).decode("utf-8", "replace")
+            css, report = fluidd_theme.translate(raw, folder, keep)
+            ours = set(files.values())
+
+            def want(path, kinds, name):   # the translated css may only point at the files picked above
+                if path not in ours or not path.lower().endswith(kinds):
+                    raise ValueError(f"bad file name {path!r}")
+                return path
+            css = _theme_css(css, "", want)
+        got = {name: await _printer_file(client, path, 15_000_000) for path, name in files.items()}
+    except Exception as ex:
+        return err(f"couldn't import the theme: {ex}", 502)
+    THEME_DIR.mkdir(parents=True, exist_ok=True)
+    for f in THEME_DIR.iterdir():
+        f.unlink()
+    for name, data in got.items():
+        (THEME_DIR / name).write_bytes(data)
+    if css.strip():
+        (THEME_DIR / "theme.css").write_text(css, encoding="utf-8")
+        theme["stylesheet"] = "theme.css"
+    store.save_settings({"ui_theme": theme})
+    return JSONResponse({"theme": theme, "report": {**report, "files": len(got)}})
+
+
 async def ui_theme(request: Request):
     if request.method == "DELETE":
         if THEME_DIR.exists():
@@ -1881,6 +1974,7 @@ _app = Starlette(routes=[
     Route("/api/ui/theme", ui_theme, methods=["GET", "DELETE"]),
     Route("/api/ui/themes", ui_themes),
     Route("/api/ui/theme/pick", ui_theme_pick, methods=["POST"]),
+    Route("/api/printers/{pid:int}/theme/import", printer_theme_import, methods=["POST"]),
     Route("/api/ui/theme/{name}", ui_theme_file),
     Route("/api/news", news),
     Route("/api/ai/reload", ai_reload, methods=["POST"]),
