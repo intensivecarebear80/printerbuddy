@@ -772,13 +772,61 @@ async def ui_logo(request: Request):
     return JSONResponse({"logo": name})
 
 
+# A background video uploaded from a device: one file on the box, played by any device that picks it (Settings → Theme)
+BGVID_DIR = THEME_DIR.parent / "bgvideo"
+BGVID_TYPES = {"video/mp4": ".mp4", "video/webm": ".webm", "video/ogg": ".ogv", "video/quicktime": ".mov", "video/x-m4v": ".m4v"}
+BGVID_MAX = 500_000_000
+
+
+async def ui_bgvideo(request: Request):
+    name = store.settings().get("ui_bgvideo") or ""
+    if request.method == "GET":
+        path = BGVID_DIR / name
+        if not name or "/" in name or not path.is_file():
+            return err("no background video", 404)
+        return FileResponse(path, headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"})
+    if request.method == "DELETE":
+        if BGVID_DIR.exists():
+            for f in BGVID_DIR.iterdir():
+                f.unlink()
+        store.save_settings({"ui_bgvideo": ""})
+        return JSONResponse({"video": None})
+    ext = BGVID_TYPES.get((request.headers.get("content-type") or "").split(";")[0].strip().lower())
+    if not ext:
+        return err("the video must be MP4, WebM, Ogg, MOV or M4V")
+    if int(request.headers.get("content-length") or 0) > BGVID_MAX:
+        return err("the video can be up to 500 MB")
+    BGVID_DIR.mkdir(parents=True, exist_ok=True)
+    new = f"bg-{secrets.token_hex(4)}{ext}"   # a new name each time, so devices don't play a cached old one
+    tmp, size = BGVID_DIR / (new + ".part"), 0
+    try:
+        with open(tmp, "wb") as fh:   # straight to disk, a chunk at a time
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > BGVID_MAX:
+                    raise ValueError("the video can be up to 500 MB")
+                fh.write(chunk)
+        if not size:
+            raise ValueError("no video sent")
+    except Exception as ex:
+        tmp.unlink(missing_ok=True)
+        return err(str(ex) if isinstance(ex, ValueError) else f"upload failed: {ex}")
+    for f in BGVID_DIR.iterdir():
+        if f != tmp:
+            f.unlink()
+    tmp.rename(BGVID_DIR / new)
+    store.save_settings({"ui_bgvideo": new})
+    return JSONResponse({"video": new})
+
+
 async def ui_theme(request: Request):
     if request.method == "DELETE":
         if THEME_DIR.exists():
             for f in THEME_DIR.iterdir():
                 f.unlink()
         store.save_settings({"ui_theme": {}})
-    return JSONResponse({"theme": store.settings().get("ui_theme") or {}, "logo": store.settings().get("ui_logo") or None})
+    return JSONResponse({"theme": store.settings().get("ui_theme") or {}, "logo": store.settings().get("ui_logo") or None,
+                         "bgvideo": store.settings().get("ui_bgvideo") or None})
 
 
 async def ui_theme_file(request: Request):
@@ -2019,6 +2067,7 @@ _app = Starlette(routes=[
     Route("/api/ui/themes", ui_themes),
     Route("/api/ui/theme/pick", ui_theme_pick, methods=["POST"]),
     Route("/api/ui/logo", ui_logo, methods=["GET", "PUT", "DELETE"]),
+    Route("/api/ui/bgvideo", ui_bgvideo, methods=["GET", "PUT", "DELETE"]),
     Route("/api/printers/{pid:int}/theme/import", printer_theme_import, methods=["POST"]),
     Route("/api/ui/theme/{name}", ui_theme_file),
     Route("/api/news", news),
