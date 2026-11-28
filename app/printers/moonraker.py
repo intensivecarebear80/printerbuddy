@@ -714,6 +714,9 @@ class MoonrakerClient:
 
     def view(self) -> dict:
         s = self.status
+        active_ext = (s.get("toolhead") or {}).get("extruder") or "extruder"
+        if not isinstance(s.get(active_ext), dict):
+            active_ext = "extruder"
         ps = s.get("print_stats", {})
         ds = s.get("display_status", {})
         vs = s.get("virtual_sdcard", {})
@@ -769,8 +772,9 @@ class MoonrakerClient:
             "file_eta": (duration / vs["progress"] - duration) if state == "printing" and duration > 0 and (vs.get("progress") or 0) > 0.01 else None,
             "live_velocity": s.get("motion_report", {}).get("live_velocity") if live else None,
             "live_flow": (s.get("motion_report", {}).get("live_extruder_velocity") or 0) * 3.14159265 * (self.filament_diameter / 2) ** 2 if live and "motion_report" in s else None,
-            "nozzle": s.get("extruder", {}).get("temperature"),
-            "nozzle_target": s.get("extruder", {}).get("target"),
+            # the nozzle in use: on a multi-nozzle printer (Snapmaker U1, toolchangers) that's the active extruder, not always the first
+            "nozzle": s.get(active_ext, {}).get("temperature"),
+            "nozzle_target": s.get(active_ext, {}).get("target"),
             "bed": s.get("heater_bed", {}).get("temperature"),
             "bed_target": s.get("heater_bed", {}).get("target"),
             "has_webcam": self.native_camera is not None or bool(self._snap_cams()),
