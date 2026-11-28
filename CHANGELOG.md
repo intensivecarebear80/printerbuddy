@@ -2,6 +2,28 @@
 
 All changes to Printer Buddy, newest first.
 
+################################2026-11-28 intensivecarebear80 updater/ui-from-fork################################
+
+## The UI can come from a fork
+
+`PB_UI_REPO=owner/repo` in `printer-buddy.env` makes updates take the UI part from that repo's own releases (a fork of print-buddy-ui) instead of the main repo's; the release name and checksum rules are the same. Without it nothing changes. *Why:* to run a fork's UI changes on a box.
+
+Lines changed:
+- `app/core/updater.py` — 147–159 `part_releases()` picks the releases to look in; 201 `fetch_part` uses it
+
+################################end of entry################################
+
+################################2026-11-28 intensivecarebear80 mmu/u1-auto-refill################################
+
+## Snapmaker U1: the MMU view reports Auto-Refill
+
+On a Snapmaker U1 (AFC Lite), the MMU view now includes `refill`: `on` is the firmware's Auto-Refill setting and `any_color` is its "allow auto-refill with different colours" option, both read from `print_task_config`. *Why:* AFC Lite has no per-lane runout and no `SET_RUNOUT` command, so the web UI's "Runout to" menu did nothing on a U1; the UI now shows the U1's own Auto-Refill switches instead, set with `SET_PRINT_PREFERENCES AUTO_REPLENISH_FILAMENT` / `REPLENISH_IGNORE_COLOR`.
+
+Lines changed:
+- `app/printers/moonraker.py` — 895–903 build the AFC view, then add `refill` when `print_task_config` has `auto_replenish_filament`
+
+################################end of entry################################
+
 ################################2026-11-27 sterling m installer/review-fixes################################
 
 ## Safer backup and restore, and remote.sh applies its change
