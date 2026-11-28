@@ -663,7 +663,8 @@ async def printer_theme_import(request: Request):
         return e
     if not hasattr(client, "read_file"):
         return err("this printer has no Fluidd or Mainsail")
-    source = str((await body(request)).get("source") or "fluidd")
+    b = await body(request)
+    source, with_logo = str(b.get("source") or "fluidd"), b.get("logo", True) is not False
     if source not in FLUIDD_SOURCES:
         return err("source must be fluidd or mainsail")
     folder, images, label = FLUIDD_SOURCES[source]
@@ -697,6 +698,8 @@ async def printer_theme_import(request: Request):
     if isinstance(color, str) and THEME_COLOR.match(color.strip()):
         theme["colors"] = {m: {"orange": color.strip()} for m in ("dark", "light")}
     for part, bases in images.items():
+        if part == "logo" and not with_logo:
+            continue
         hit = next((b + x for b in bases for x in THEME_IMG if b + x in names), None)
         if hit:
             theme[part] = keep(f"{folder}/{hit}", THEME_IMG)
