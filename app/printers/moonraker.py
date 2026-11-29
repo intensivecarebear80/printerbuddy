@@ -906,8 +906,15 @@ class MoonrakerClient:
             units.append({"name": "AFC", "first": first, "count": len(rest), "temp": None, "humidity": None})
         if not gates:
             return None
-        return {"enabled": True, "gate": gate, "tool": None, "loaded": bool(cur), "action": a.get("current_state"),
+        view = {"enabled": True, "gate": gate, "tool": None, "loaded": bool(cur), "action": a.get("current_state"),
                 "bypass": bool(a.get("bypass_state")), "units": units, "gates": gates, "afc": True}
+        # Snapmaker U1 (AFC Lite): no per-lane runout, just the firmware's global Auto-Refill and its colour option,
+        # set with SET_PRINT_PREFERENCES AUTO_REPLENISH_FILAMENT / REPLENISH_IGNORE_COLOR
+        ptc = self.status.get("print_task_config")
+        if isinstance(ptc, dict) and "auto_replenish_filament" in ptc:
+            view["refill"] = {"on": bool(ptc.get("auto_replenish_filament")),
+                              "any_color": bool(ptc.get("replenish_ignore_color"))}
+        return view
 
     def cfs_view(self) -> dict | None:
         # Creality K2 CFS: units T1-T4 with slots A-D, shown in the same shape as an MMU (read only, no load / unload commands)
