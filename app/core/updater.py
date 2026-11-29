@@ -34,6 +34,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -144,6 +145,21 @@ def releases() -> list:
     return _releases
 
 
+_ui_releases: list | None = None
+
+
+def part_releases(name: str) -> list:
+    """Releases to look in for a part. PB_UI_REPO=owner/repo takes the UI from that repo's own releases (a fork's)."""
+    global _ui_releases
+    repo = env("PB_UI_REPO") if name == "ui" else ""
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
+        return releases()
+    if _ui_releases is None:
+        url = f"https://api.github.com/repos/{repo}/releases?per_page=100"
+        _ui_releases = json.load(urllib.request.urlopen(urllib.request.Request(url, headers=HDR), timeout=30))
+    return _ui_releases
+
+
 def _nums(v: str) -> list[int]:
     return [int(x) for x in v.lstrip("v").replace("-", ".").split(".") if x.isdigit()]
 
@@ -183,7 +199,7 @@ def missing_needs(rel: dict) -> list[str]:
 def fetch_part(name: str, asset: str, inner: str, dest: Path, quiet: bool = False) -> bool:
     ch = channel(name)
     try:
-        rels = releases()
+        rels = part_releases(name)
     except OSError as e:
         say(f"Couldn't get the {name} part ({e}), kept what was there.")
         return False
@@ -228,9 +244,56 @@ def fetch_part(name: str, asset: str, inner: str, dest: Path, quiet: bool = Fals
     return True
 
 
+def fetch_ui_branch(repo: str, quiet: bool = False) -> bool:
+    """PB_UI_BRANCH: build the UI part straight from a branch of PB_UI_REPO (a fork), the way its tools/build.py would, no release needed."""
+    branch, dest = env("PB_UI_BRANCH"), ROOT / "ui"
+    try:
+        sha = json.load(urllib.request.urlopen(urllib.request.Request(
+            f"https://api.github.com/repos/{repo}/commits/{urllib.parse.quote(branch, safe='')}", headers=HDR), timeout=30))["sha"]
+    except (OSError, ValueError, KeyError) as e:
+        say(f"Couldn't get the ui part from {repo}@{branch} ({e}), kept what was there.")
+        return False
+    stamp = f"ui-nightly {repo}@{branch} {sha} {env('PB_UI')}"   # starts like a release stamp so installed() reads it as nightly
+    mark = STATE / "ui"
+    if dest.exists() and mark.exists() and mark.read_text() == stamp:
+        if not quiet:
+            say(f"  ui: {repo}@{branch} {sha[:7]}, up to date")
+        return True
+    tmp = Path(tempfile.mkdtemp())
+    try:
+        data = urllib.request.urlopen(urllib.request.Request(f"https://api.github.com/repos/{repo}/tarball/{sha}", headers=HDR), timeout=300).read()
+        with tarfile.open(fileobj=io.BytesIO(data)) as t:
+            t.extractall(tmp, **({"filter": "data"} if hasattr(tarfile, "data_filter") else {}))
+        src = next(p for p in tmp.iterdir() if p.is_dir())
+        spec = json.loads((src / "tiers.json").read_text())[env("PB_UI")]
+        out = tmp / "out"
+        out.mkdir()
+        for f in spec["files"] + ["LICENSE", "NOTICE"]:
+            if (src / f).is_dir():
+                shutil.copytree(src / f, out / f)
+            elif (src / f).exists():
+                shutil.copyfile(src / f, out / f)
+        (out / "TIER").write_text(env("PB_UI"))
+        shutil.rmtree(dest, ignore_errors=True)
+        shutil.copytree(out, dest)
+    except (OSError, ValueError, KeyError, StopIteration, tarfile.TarError) as e:
+        say(f"Couldn't build the ui part from {repo}@{branch} ({e}), kept what was there.")
+        return False
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    STATE.mkdir(parents=True, exist_ok=True)
+    mark.write_text(stamp)
+    say(f"  ui: updated to {repo}@{branch} {sha[:7]}")
+    return True
+
+
 def parts() -> bool:
     say("Parts:")
-    ok = fetch_part("ui", f"print-buddy-ui-{env('PB_UI')}.tar.gz", "print-buddy-ui", ROOT / "ui")
+    repo = env("PB_UI_REPO")
+    if env("PB_UI_BRANCH") and re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
+        ok = fetch_ui_branch(repo)
+    else:
+        ok = fetch_part("ui", f"print-buddy-ui-{env('PB_UI')}.tar.gz", "print-buddy-ui", ROOT / "ui")
     ok &= fetch_part("notify", f"print-buddy-notify-{env('PB_NOTIFY')}.tar.gz", "print-buddy-notify/pb_notify/__init__.py",
                      ROOT / "app" / "core" / "notify.py")
     ok &= fetch_part("timelapse", "print-buddy-timelapse.tar.gz", "print-buddy-timelapse/pb_timelapse/__init__.py",

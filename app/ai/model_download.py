@@ -29,6 +29,9 @@ def repo_and_token():
     m = re.match(r"^(?:https://(?:[^@/]+@)?github\.com/|git@github\.com:)([^/]+)/([^/]+?)(?:\.git)?/?$", url)
     if not m:
         return None, None
+    if f"{m.group(1)}/{m.group(2)}".lower() != "printer-buddy/printer-buddy":
+        # a fork publishes no AI models: take them from the main repo (public, no token needed)
+        return "printer-buddy/printer-buddy", None
     token = None
     try:
         out = subprocess.run(["git", "-C", str(ROOT), "credential", "fill"],
