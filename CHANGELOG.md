@@ -2,6 +2,17 @@
 
 All changes to Printer Buddy, newest first.
 
+################################2026-11-29 intensivecarebear80 view/chamber-temperature################################
+
+## The printer view includes the chamber temperature
+
+The printer view now has `chamber` and `chamber_target`, from the first `temperature_sensor`, `temperature_fan` or `heater_generic` whose name says chamber, cavity, enclosure or case (on a Snapmaker U1, `temperature_sensor cavity`). Both are `null` when the printer has no such sensor; `chamber_target` is only set for a heated or fan-controlled chamber. *Why:* so the camera overlay can show the chamber temperature next to the nozzle and bed.
+
+Lines changed:
+- `app/printers/moonraker.py` — 720–723 find the chamber sensor; 784–785 `chamber` and `chamber_target`
+
+################################end of entry################################
+
 ################################2026-11-28 intensivecarebear80 themes/background-video-upload################################
 
 ## A background video file uploaded to the box
