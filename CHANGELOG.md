@@ -13,6 +13,28 @@ Lines changed:
 
 ################################end of entry################################
 
+################################2026-11-28 intensivecarebear80 mmu/u1-auto-refill################################
+
+## Snapmaker U1: the MMU view reports Auto-Refill
+
+On a Snapmaker U1 (AFC Lite), the MMU view now includes `refill`: `on` is the firmware's Auto-Refill setting and `any_color` is its "allow auto-refill with different colours" option, both read from `print_task_config`. *Why:* AFC Lite has no per-lane runout and no `SET_RUNOUT` command, so the web UI's "Runout to" menu did nothing on a U1; the UI now shows the U1's own Auto-Refill switches instead, set with `SET_PRINT_PREFERENCES AUTO_REPLENISH_FILAMENT` / `REPLENISH_IGNORE_COLOR`.
+
+Lines changed:
+- `app/printers/moonraker.py` — 895–903 build the AFC view, then add `refill` when `print_task_config` has `auto_replenish_filament`
+
+################################end of entry################################
+
+################################2026-11-28 sterling m overlay-fix-u1################################
+
+## Nozzle temperature follows the tool that's printing
+
+On printers with more than one tool (Snapmaker U1), Nozzle on the camera overlay, the printer page and quick view now shows the active tool's temperature and target instead of always the first tool's, which stayed cold while another tool printed. *Why:* the overlay showed 29° mid print.
+
+Lines changed:
+- `app/printers/moonraker.py` — 764–765 read the active extruder (`toolhead.extruder`)
+
+################################end of entry################################
+
 ################################2026-11-28 intensivecarebear80 themes/background-video-upload################################
 
 ## A background video file uploaded to the box
@@ -132,17 +154,6 @@ Lines changed:
 
 Lines changed:
 - `app/core/updater.py` — 147–159 `part_releases()` picks the releases to look in; 201 `fetch_part` uses it
-
-################################end of entry################################
-
-################################2026-11-28 intensivecarebear80 mmu/u1-auto-refill################################
-
-## Snapmaker U1: the MMU view reports Auto-Refill
-
-On a Snapmaker U1 (AFC Lite), the MMU view now includes `refill`: `on` is the firmware's Auto-Refill setting and `any_color` is its "allow auto-refill with different colours" option, both read from `print_task_config`. *Why:* AFC Lite has no per-lane runout and no `SET_RUNOUT` command, so the web UI's "Runout to" menu did nothing on a U1; the UI now shows the U1's own Auto-Refill switches instead, set with `SET_PRINT_PREFERENCES AUTO_REPLENISH_FILAMENT` / `REPLENISH_IGNORE_COLOR`.
-
-Lines changed:
-- `app/printers/moonraker.py` — 895–903 build the AFC view, then add `refill` when `print_task_config` has `auto_replenish_filament`
 
 ################################end of entry################################
 
