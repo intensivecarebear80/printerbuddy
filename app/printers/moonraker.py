@@ -714,6 +714,10 @@ class MoonrakerClient:
 
     def view(self) -> dict:
         s = self.status
+        # the chamber/enclosure sensor, if the printer has one (Snapmaker U1: "temperature_sensor cavity")
+        chamber_obj = next((n for n in self.extras if n.startswith(SENSOR_PREFIXES) and CHAMBER.search(n)
+                            and isinstance(s.get(n), dict)), None)
+        chamber = s.get(chamber_obj, {}) if chamber_obj else {}
         ps = s.get("print_stats", {})
         ds = s.get("display_status", {})
         vs = s.get("virtual_sdcard", {})
@@ -773,6 +777,8 @@ class MoonrakerClient:
             "nozzle_target": s.get(s.get("toolhead", {}).get("extruder") or "extruder", {}).get("target"),
             "bed": s.get("heater_bed", {}).get("temperature"),
             "bed_target": s.get("heater_bed", {}).get("target"),
+            "chamber": chamber.get("temperature"),
+            "chamber_target": chamber.get("target"),
             "has_webcam": self.native_camera is not None or bool(self._snap_cams()),
             **self._layers(ps, meta, s.get("gcode_move", {}).get("gcode_position"), duration),
             "cams": self.cams_info(),
