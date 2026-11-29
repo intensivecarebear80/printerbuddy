@@ -2,14 +2,6 @@
 
 All changes to Printer Buddy, newest first.
 
-################################2026-11-28 intensivecarebear80 themes/background-video-upload################################
-
-## A background video file uploaded to the box
-
-`PUT /api/ui/bgvideo` with an MP4, WebM, Ogg, MOV or M4V video (up to 500 MB) as the body stores it as the box's background video, written to disk a chunk at a time and swapped in only once complete; `GET /api/ui/bgvideo` serves it with range requests, so browsers can seek and loop it; `DELETE /api/ui/bgvideo` removes it. It's kept in its own `bgvideo` folder and the `ui_bgvideo` setting, apart from the theme, and `GET /api/ui/theme` also returns `bgvideo`. *Why:* to play a video from your own device or network behind the dashboard, on any device.
-
-Lines changed:
-- `app/main.py` — 638–682 `BGVID_DIR`, `BGVID_TYPES`, `BGVID_MAX` and `ui_bgvideo()`; 691–692 `ui_theme` returns `bgvideo`; 1932 the route
 
 ################################end of entry################################
 
