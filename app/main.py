@@ -819,6 +819,43 @@ async def ui_bgvideo(request: Request):
     return JSONResponse({"video": new})
 
 
+# A sound played in the browser when a print finishes, uploaded from a device and kept on the box for every device.
+SOUND_DIR = THEME_DIR.parent / "sound"
+SOUND_TYPES = {"audio/mpeg": ".mp3", "audio/mp3": ".mp3", "audio/ogg": ".ogg", "audio/wav": ".wav", "audio/x-wav": ".wav",
+               "audio/wave": ".wav", "audio/webm": ".weba", "audio/mp4": ".m4a", "audio/x-m4a": ".m4a", "audio/aac": ".aac"}
+SOUND_MAX = 5_000_000
+
+
+async def ui_sound(request: Request):
+    name = store.settings().get("ui_sound") or ""
+    if request.method == "GET":
+        path = SOUND_DIR / name
+        if not name or "/" in name or not path.is_file():
+            return err("no sound", 404)
+        return FileResponse(path, headers={"Cache-Control": "no-cache", "X-Content-Type-Options": "nosniff"})
+    if request.method == "DELETE":
+        if SOUND_DIR.exists():
+            for f in SOUND_DIR.iterdir():
+                f.unlink()
+        store.save_settings({"ui_sound": ""})
+        return JSONResponse({"sound": None})
+    ext = SOUND_TYPES.get((request.headers.get("content-type") or "").split(";")[0].strip().lower())
+    if not ext:
+        return err("the sound must be MP3, OGG, WAV, WebM, M4A or AAC")
+    if int(request.headers.get("content-length") or 0) > SOUND_MAX:
+        return err("the sound can be up to 5 MB")
+    data = await request.body()
+    if not data or len(data) > SOUND_MAX:
+        return err("the sound can be up to 5 MB" if data else "no sound sent")
+    SOUND_DIR.mkdir(parents=True, exist_ok=True)
+    for f in SOUND_DIR.iterdir():
+        f.unlink()
+    new = f"done-{secrets.token_hex(4)}{ext}"   # a new name each time, so devices don't play a cached old one
+    (SOUND_DIR / new).write_bytes(data)
+    store.save_settings({"ui_sound": new})
+    return JSONResponse({"sound": new})
+
+
 async def ui_theme(request: Request):
     if request.method == "DELETE":
         if THEME_DIR.exists():
@@ -826,7 +863,8 @@ async def ui_theme(request: Request):
                 f.unlink()
         store.save_settings({"ui_theme": {}})
     return JSONResponse({"theme": store.settings().get("ui_theme") or {}, "logo": store.settings().get("ui_logo") or None,
-                         "bgvideo": store.settings().get("ui_bgvideo") or None})
+                         "bgvideo": store.settings().get("ui_bgvideo") or None,
+                         "sound": store.settings().get("ui_sound") or None})
 
 
 async def ui_theme_file(request: Request):
@@ -1367,6 +1405,76 @@ async def share_status(request: Request):
 
 
 PLATE_DIR = Path(os.path.dirname(os.path.abspath(os.getenv("DB_PATH", "data/monitor.db")))) / "plates"
+
+
+async def preheat(request: Request):
+    """GET: the saved preheat command and target. POST {target, command, file?}: run the command, wait for the chamber,
+    then start file if given. DELETE: stop waiting (a command already running on the printer carries on)."""
+    pid = _pid(request)
+    if pid is None:
+        return err("no such printer", 404)
+    if request.method == "GET":
+        return JSONResponse(manager.preheat_settings(pid))
+    if request.method == "DELETE":
+        manager.cancel_preheat(pid)
+        return JSONResponse({"ok": True})
+    b = await body(request)
+    target, command, file = b.get("target"), str(b.get("command") or "").strip(), b.get("file") or None
+    if not isinstance(target, (int, float)) or not 20 <= target <= 120:
+        return err("target must be a chamber temperature between 20 and 120 °C")
+    if not command or len(command) > 300 or "\n" in command:
+        return err("command must be one line of G-code, such as CHAMBER_HEAT or CHAMBER_HEAT TARGET={target}")
+    if file is not None and (not isinstance(file, str) or len(file) > 1024):
+        return err("bad file")
+    try:
+        manager.start_preheat(pid, float(target), command, file)
+    except ValueError as e:
+        return err(str(e), 409)
+    return JSONResponse({"ok": True})
+
+
+async def temp_alerts(request: Request):
+    """GET: this printer's temperature alert rules and the sensors it has. PUT {rules: [{sensor, above, below, printing}]}."""
+    pid = _pid(request)
+    if pid is None:
+        return err("no such printer", 404)
+    c = manager.clients[pid]
+    sensors = [x for x in dict.fromkeys(["extruder", "heater_bed", *c.extras]) if isinstance(c.status.get(x), dict)
+               and ("temperature" in c.status[x] or x.startswith(("tmc", "temperature_")))]
+    if request.method == "PUT":
+        b = await body(request)
+        rules = b.get("rules")
+        if not isinstance(rules, list) or len(rules) > 20:
+            return err("rules must be a list of up to 20")
+        out = []
+        for r in rules:
+            if not isinstance(r, dict) or r.get("sensor") not in sensors:
+                return err(f"unknown sensor: {r.get('sensor') if isinstance(r, dict) else r}")
+            lim = {}
+            for k in ("above", "below"):
+                v = r.get(k)
+                if v in (None, ""):
+                    continue
+                if not isinstance(v, (int, float)) or not -40 <= v <= 500:
+                    return err(f"{k} must be a temperature between -40 and 500")
+                lim[k] = float(v)
+            if not lim:
+                return err("each rule needs an above or a below limit")
+            out.append({"sensor": r["sensor"], **lim, "printing": bool(r.get("printing"))})
+        manager.set_temp_rules(pid, out)
+    from .printers.moonraker import _pretty
+    return JSONResponse({"rules": manager.temp_rules(pid) if request.method == "GET" else out,
+                         "sensors": [{"id": x, "name": _pretty(x)} for x in sensors]})
+
+
+async def toolchanges(request: Request):
+    """GET: tool-change stats of this printer's recent prints, newest first, and the print running now."""
+    pid = _pid(request)
+    if pid is None:
+        return err("no such printer", 404)
+    c = manager.clients[pid]
+    now = c.toolchanges.summary(c.filament_diameter) if c.toolchanges.active and c.toolchanges.changes else None
+    return JSONResponse({"current": now, "prints": manager.toolchange_stats(pid)})
 
 
 async def plate(request: Request):
@@ -2043,6 +2151,9 @@ _app = Starlette(routes=[
     Route("/api/printers/{pid:int}", delete_printer, methods=["DELETE"]),
     Route("/api/printers/{pid:int}/snapshot", snapshot),
     Route("/api/printers/{pid:int}/plate", plate, methods=["GET", "PUT", "DELETE"]),
+    Route("/api/printers/{pid:int}/toolchanges", toolchanges),
+    Route("/api/printers/{pid:int}/preheat", preheat, methods=["GET", "POST", "DELETE"]),
+    Route("/api/printers/{pid:int}/temp-alerts", temp_alerts, methods=["GET", "PUT"]),
     Route("/api/printers/{pid:int}/stream", live_stream),
     Route("/api/printers/{pid:int}/webrtc", webrtc_signal, methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"]),
     Route("/api/printers/{pid:int}/webrtc/{rest:path}", webrtc_signal, methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"]),
@@ -2068,6 +2179,7 @@ _app = Starlette(routes=[
     Route("/api/ui/theme/pick", ui_theme_pick, methods=["POST"]),
     Route("/api/ui/logo", ui_logo, methods=["GET", "PUT", "DELETE"]),
     Route("/api/ui/bgvideo", ui_bgvideo, methods=["GET", "PUT", "DELETE"]),
+    Route("/api/ui/sound", ui_sound, methods=["GET", "PUT", "DELETE"]),
     Route("/api/printers/{pid:int}/theme/import", printer_theme_import, methods=["POST"]),
     Route("/api/ui/theme/{name}", ui_theme_file),
     Route("/api/news", news),
