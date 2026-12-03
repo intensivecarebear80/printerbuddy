@@ -2,6 +2,36 @@
 
 All changes to Printer Buddy, newest first.
 
+################################2026-11-28 intensivecarebear80 ai/models-from-main-repo################################
+
+## A fork downloads AI models from the main repo
+
+When the Printer Buddy folder's `origin` is a fork, AI models are downloaded from `printer-buddy/printer-buddy`'s releases instead of the fork's. *Why:* a fork has no `ai-*` releases, so pointing a box at a fork turned AI failure detection off ("no 'ai-heavy-*' release found").
+
+Lines changed:
+- `app/ai/model_download.py` — 32–34 use the main repo when `origin` is a fork
+
+################################end of entry################################
+
+################################2026-11-28 intensivecarebear80 updater/ui-from-branch################################
+
+## The UI can be built straight from a fork's branch
+
+With `PB_UI_REPO=owner/repo` and `PB_UI_BRANCH=branch` in `printer-buddy.env`, updates download that branch of the fork and build the UI part from it the way its `tools/build.py` does (the files `tiers.json` lists for `PB_UI`, plus `LICENSE`, `NOTICE` and `TIER`), with no release needed. It only downloads again when the branch has a new commit. Without `PB_UI_BRANCH` the UI comes from releases as before. *Why:* a fork's release workflow may not run (its first run sat queued with no job), and a box running a fork shouldn't depend on it.
+
+Lines changed:
+- `app/core/updater.py` — 37 import `urllib.parse`; 247–287 `fetch_ui_branch()`; 290–296 `parts()` uses it when `PB_UI_BRANCH` and `PB_UI_REPO` are set
+
+################################end of entry################################
+
+################################2026-11-28 intensivecarebear80 updater/ui-from-fork################################
+
+## The UI can come from a fork
+
+`PB_UI_REPO=owner/repo` in `printer-buddy.env` makes updates take the UI part from that repo's own releases (a fork of print-buddy-ui) instead of the main repo's; the release name and checksum rules are the same. Without it nothing changes. *Why:* to run a fork's UI changes on a box.
+
+Lines changed:
+- `app/core/updater.py` — 148–160 `part_releases()` picks the releases to look in; 202 `fetch_part` uses it
 ################################2026-11-29 sterling m thermals/fluidd-sensors################################
 
 ## TMC5262 drivers, hidden `_` sensors, and humidity, pressure and gas
