@@ -2,6 +2,17 @@
 
 All changes to Printer Buddy, newest first.
 
+################################2026-12-04 intensivecarebear80 mmu/spoolman-grams################################
+
+## Grams left on each MMU lane from its Spoolman spool
+
+An AFC lane that reports a Spoolman `spool_id` but no weight of its own (the Snapmaker U1's AFC Lite with the extended firmware's Spoolman integration) now gets `grams` and `remaining` from that spool: `remaining_weight`, against `initial_weight` or the filament's net weight. They're read through Moonraker's Spoolman proxy when a lane's spool changes and once a minute (Spoolman's weight drops as you print); if Moonraker has no Spoolman set up, or it can't be reached, it tries again after 5 minutes. A lane's own `weight` still comes first. *Why:* the U1's slots never showed how much filament was left.
+
+Lines changed:
+- `app/printers/moonraker.py` — 31–32 `SPOOL_REFRESH`, `SPOOL_RETRY`; 121–126 the lanes' spools; 904 collect each lane's spool; 911–915 use its spool's grams when the lane has no weight; 942 look the spools up; 1077–1102 `_want_spools()` and `_load_spools()`
+
+################################end of entry################################
+
 ################################2026-12-04 intensivecarebear80 licence/toolchanges-header################################
 
 ## Licence header on the tool-change tracker in the new format
