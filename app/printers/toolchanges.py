@@ -1,6 +1,8 @@
 #LICENSE
 #
-#Copyright (C) 2026  sterling motuz <Sterling@dexabyte.ca>
+#Copyright (C) 2026 Printer Buddy <Sterling@dexabyte.ca>
+#
+#Originally created by: intensivecarebear80 on 2026-12-01
 #
 #for https://github.com/printer-buddy/printer-buddy
 #
