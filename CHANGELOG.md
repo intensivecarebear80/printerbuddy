@@ -2,6 +2,17 @@
 
 All changes to Printer Buddy, newest first.
 
+################################2026-12-04 intensivecarebear80 licence/toolchanges-header################################
+
+## Licence header on the tool-change tracker in the new format
+
+The header of `app/printers/toolchanges.py` (new on 2026-12-01) now uses the format AGENTS.md gives for new files: copyright Printer Buddy, and who created the file and when. The licence and its additional terms are unchanged. *Why:* AGENTS.md asks every new source file to carry that header.
+
+Lines changed:
+- `app/printers/toolchanges.py` — 3–5 copyright Printer Buddy, originally created by intensivecarebear80 on 2026-12-01
+
+################################end of entry################################
+
 ################################2026-12-01 intensivecarebear80 print/toolchanges-alerts-preheat-sound################################
 
 ## Tool-change stats, temperature alerts, chamber preheat and a finish sound
