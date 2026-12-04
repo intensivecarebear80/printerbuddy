@@ -28,6 +28,8 @@ from ..core.net import HandshakeError, WebSocket, get_json, http_get, http_post,
 log = logging.getLogger(__name__)
 VERSION = "0.1.0"
 ETA_MODE = "file"
+SPOOL_REFRESH = 60.0   # seconds between Spoolman lookups for the MMU lanes' spools
+SPOOL_RETRY = 300.0    # wait this long after Spoolman couldn't be reached
 
 SUBSCRIBE = {
     "print_stats": None,
@@ -116,6 +118,12 @@ class MoonrakerClient:
         # called with this client and a print's tool-change summary when a print ends (see toolchanges.py)
         self.on_toolchanges: Callable[["MoonrakerClient", dict], None] | None = None
         self.toolchanges = ToolChanges()
+        # grams left on the Spoolman spool linked to each MMU lane (lanes that report a spool_id but no weight, such as the
+        # Snapmaker U1's AFC Lite), looked up through Moonraker's Spoolman proxy: spool id -> {"grams", "full"}
+        self._spools: dict[int, dict] = {}
+        self._spools_at = 0.0
+        self._spools_off_until = 0.0
+        self._spools_task: asyncio.Task | None = None
         self.connection = "connecting"
         self.error: str | None = None
         self.klippy_state: str | None = None
@@ -893,13 +901,18 @@ class MoonrakerClient:
             return "#" + c[:6].lower() if re.fullmatch(r"[0-9a-fA-F]{6}([0-9a-fA-F]{2})?", c) else None
 
         cur = a.get("current_load") or a.get("current_lane")   # AFC Lite stubs hardcode current_load=None, set current_lane
-        units, gates, gate, seen = [], [], -1, set()
+        units, gates, gate, seen, spool_ids = [], [], -1, set(), set()
 
         def add(names):
             nonlocal gate
             for n in names:
                 o = lane(n)
                 w, full = o.get("weight"), o.get("initial_weight") or 1000
+                sid = o.get("spool_id")
+                if isinstance(sid, int) and sid > 0:
+                    spool_ids.add(sid)
+                    if not isinstance(w, (int, float)) and sid in self._spools:   # no weight from the lane: use its Spoolman spool
+                        w, full = self._spools[sid]["grams"], self._spools[sid]["full"] or full
                 gates.append({"status": 1 if o.get("prep") or o.get("load") else 0, "material": o.get("material") or "",
                               "color": color(o.get("color")), "name": o.get("filament_name") or "", "label": str(n),
                               "extruder": o.get("extruder"), "tool_loaded": bool(o.get("tool_loaded")),
@@ -926,6 +939,7 @@ class MoonrakerClient:
             units.append({"name": "AFC", "first": first, "count": len(rest), "temp": None, "humidity": None})
         if not gates:
             return None
+        self._want_spools(spool_ids)
         view = {"enabled": True, "gate": gate, "tool": None, "loaded": bool(cur), "action": a.get("current_state"),
                 "bypass": bool(a.get("bypass_state")), "units": units, "gates": gates, "afc": True}
         # Snapmaker U1 (AFC Lite): no per-lane runout, just the firmware's global Auto-Refill and its colour option,
@@ -1059,6 +1073,32 @@ class MoonrakerClient:
             ("Z_TILT_ADJUST", "z_tilt" in c or "z_tilt_ng" in c),
         ) if ok]
         return {"helpers": {k: v for k, v in helpers.items() if v}, "calibrate": calibrate}
+
+    def _want_spools(self, ids: set[int]):
+        # refresh the lanes' Spoolman spools when a lane's spool changes, else once a minute (Spoolman's weight drops as you print)
+        if not ids or (self._spools_task and not self._spools_task.done()) or time.monotonic() < self._spools_off_until:
+            return
+        if ids <= self._spools.keys() and time.monotonic() - self._spools_at < SPOOL_REFRESH:
+            return
+        self._spools_task = asyncio.create_task(self._load_spools(sorted(ids)))
+
+    async def _load_spools(self, ids: list[int]):
+        found = {}
+        for sid in ids:
+            try:
+                res = await self._call("server.spoolman.proxy", {"request_method": "GET", "path": f"/v1/spool/{sid}"})
+            except Exception as e:   # Spoolman isn't set up in Moonraker, or can't be reached: try again in a few minutes
+                log.info("printer %s: Spoolman spool %s: %s", self.id, sid, e)
+                self._spools_off_until = time.monotonic() + SPOOL_RETRY
+                return
+            if isinstance(res, dict) and "response" in res and "error" in res:   # Moonraker's v2 proxy response
+                res = res["response"]
+            if not isinstance(res, dict) or not isinstance(res.get("remaining_weight"), (int, float)):
+                continue
+            full = res.get("initial_weight") or (res.get("filament") or {}).get("weight")
+            found[sid] = {"grams": max(0.0, res["remaining_weight"]), "full": full if isinstance(full, (int, float)) and full > 0 else None}
+        self._spools, self._spools_at = found, time.monotonic()
+        self._changed()
 
     async def rpc(self, method: str, params: dict | None = None, timeout: float = 15.0):
         return await self._call(method, params, timeout=timeout)
