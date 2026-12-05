@@ -1,6 +1,8 @@
 #LICENSE
 #
-#Copyright (C) 2026  sterling motuz <Sterling@dexabyte.ca>
+#Copyright (C) 2026 Printer Buddy <Sterling@dexabyte.ca>
+#
+#Originally created by: intensivecarebear80 on 2026-11-28
 #
 #for https://github.com/printer-buddy/printer-buddy
 #
@@ -43,19 +45,53 @@ IMG = (".png", ".jpg", ".jpeg", ".gif", ".svg")
 FONT = (".woff2", ".woff", ".ttf", ".otf")
 
 
+def _skip_string(css: str, k: int) -> int:
+    """Index just past the quoted string starting at css[k] (a backslash escapes the next character)."""
+    q, k, n = css[k], k + 1, len(css)
+    while k < n and css[k] != q:
+        k += 2 if css[k] == "\\" else 1
+    return k + 1
+
+
 def _blocks(css: str):
-    """Top-level (prelude, body) pairs, braces matched; comments already gone."""
+    """Top-level (prelude, body) pairs, braces matched outside quoted strings; comments already gone."""
     i, n = 0, len(css)
     while i < n:
-        j = css.find("{", i)
-        if j < 0:
+        j = i
+        while j < n and css[j] != "{":
+            j = _skip_string(css, j) if css[j] in "\"'" else j + 1
+        if j >= n:
             return
         depth, k = 1, j + 1
         while k < n and depth:
-            depth += {"{": 1, "}": -1}.get(css[k], 0)
+            c = css[k]
+            if c in "\"'":
+                k = _skip_string(css, k)
+                continue
+            depth += {"{": 1, "}": -1}.get(c, 0)
             k += 1
         yield css[i:j].strip(), css[j + 1:k - 1]
         i = k
+
+
+def _split(text: str, sep: str) -> list[str]:
+    """text split on sep, but not inside quoted strings or brackets (url(a;b), "a;b", [x="a,b"], :not(a, b))."""
+    out, depth, start, k, n = [], 0, 0, 0, len(text)
+    while k < n:
+        c = text[k]
+        if c in "\"'":
+            k = _skip_string(text, k)
+            continue
+        if c in "([":
+            depth += 1
+        elif c in ")]" and depth:
+            depth -= 1
+        elif c == sep and not depth:
+            out.append(text[start:k])
+            start = k + 1
+        k += 1
+    out.append(text[start:])
+    return out
 
 
 def _map_selector(sel: str) -> tuple[str, str] | None:
@@ -85,16 +121,18 @@ def _map_selector(sel: str) -> tuple[str, str] | None:
         return ":root", "root"
     if pseudo:
         return None
-    if ".v-btn" in s:
-        pos = re.sub(r":not\([^)]*\)", "", s)   # classes the selector requires, not the ones it rules out
+    pos = re.sub(r":not\([^)]*\)", "", s)   # classes the selector requires, not the ones it rules out
+    if ".v-btn" in pos:
         if re.search(r"\.error\b|\.v-btn--icon(?![-\w])|\.v-btn--fab", pos):
             return None
         if re.search(r"\.v-btn--active|\.v-item--active", pos):
             return BUTTON + BTN_ON, "button"
         if "v-btn--disabled" in pos or state == ":disabled":
             return BUTTON.replace("button:not(", "button:disabled:not(", 1), "button"
-        if state in (":hover", ":focus", ":focus-visible"):
+        if state == ":hover":
             return BUTTON.replace("button:not(", "button:not(:disabled):hover:not(", 1), "button"
+        if state in (":focus", ":focus-visible"):   # keyboard focus stays keyboard focus, not hover
+            return BUTTON.replace("button:not(", "button:focus-visible:not(", 1), "button"
         if state == ":active":
             return BUTTON.replace("button:not(", "button:active:not(", 1), "button"
         return BUTTON, "button"
@@ -119,7 +157,7 @@ def _map_selector(sel: str) -> tuple[str, str] | None:
 
 def _decls(body: str, kind: str, urls) -> list[str]:
     out = []
-    for d in body.split(";"):
+    for d in _split(body, ";"):
         prop, _, val = d.partition(":")
         prop, val = prop.strip(), val.replace("!important", "").strip()
         p = prop.lower()
@@ -128,7 +166,7 @@ def _decls(body: str, kind: str, urls) -> list[str]:
         if p.startswith("--"):
             if kind not in ("root", "page"):
                 continue
-        elif not (LOOK.match(p) or (kind == "pseudo" and p in PSEUDO) or (kind == "button" and p == "transform")):
+        elif not (LOOK.match(p) or (kind in ("pseudo", "frames-pseudo") and p in PSEUDO) or (kind == "button" and p == "transform")):
             continue
         if "url(" in val.lower():
             val = urls(val, IMG + FONT)
@@ -139,48 +177,65 @@ def _decls(body: str, kind: str, urls) -> list[str]:
 
 
 def translate(css: str, base: str, want) -> tuple[str, dict]:
-    """theme.css text and a report {kept: {part: rules}, dropped: n}. want(config_path, kinds) -> local file name or None."""
+    """theme.css text and a report {kept: {part: rules}, dropped: n}. want([config paths], kinds) -> [local file names],
+    or None to refuse them all; it's only called for the files of declarations that are kept."""
     css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
     report, dropped, out = {}, 0, []
+    frames_raw: list[tuple[str, str]] = []   # @keyframes, emitted once we know what they animate
+    used_by: dict[str, set[str]] = {}         # keyframes name -> kinds of rule that use it
+
+    def resolve(u: str) -> str | None:
+        """A url()'s path in the printer's config folder, or None when it points anywhere else."""
+        if ".." in u.replace("\\", "/").split("/"):
+            return None
+        if re.match(r"^/?server/files/config/", u):
+            p = re.sub(r"^/?server/files/config/", "", u)
+        elif re.match(r"^[a-z]+:|^/|^#", u, re.I):
+            return None
+        else:
+            p = posixpath.join(base, u)
+        p = posixpath.normpath(p)
+        return None if ".." in p.split("/") or p.startswith("/") else p
 
     def urls(val, kinds):
-        bad = False
+        """val with each url() pointing at a local file name, or None when one can't be used. want gets all of a
+        declaration's files at once and takes all or none, so a declaration that's dropped never leaves a file queued."""
+        paths = []
 
         def to(m):
-            nonlocal bad
-            u = next(g for g in m.groups() if g is not None).strip()
-            p = re.sub(r"^/?server/files/config/", "", u) if u.startswith(("/server/", "server/")) else posixpath.join(base, u)
-            p = posixpath.normpath(p)
-            name = None if re.match(r"^[a-z]+:|^/|^#|\.\.", u) or p.startswith("..") else want(p, kinds)
-            if not name:
-                bad = True
-                return "none"
-            return f'url("{name}")'
+            paths.append(resolve(next(g for g in m.groups() if g is not None).strip()))
+            return f"url(\0{len(paths) - 1}\0)"
         val = URL.sub(to, val)
-        return None if bad else val
+        if not paths or any(p is None or not p.lower().endswith(kinds) for p in paths):
+            return None
+        names = want(paths, kinds)
+        if not names:
+            return None
+        return re.sub(r"url\(\0(\d+)\0\)", lambda m: f'url("{names[int(m.group(1))]}")', val)
+
+    def animations(ds: list[str]) -> set[str]:
+        names = set()
+        for d in ds:
+            prop, _, val = d.partition(":")
+            if prop.strip().lower() in ("animation", "animation-name", "-webkit-animation", "-webkit-animation-name"):
+                names.update(re.findall(r"[A-Za-z_][\w-]*", val.replace("!important", "")))
+        return names
 
     for pre, body in _blocks(css):
         low = pre.lower()
         if low.startswith("@keyframes "):
             name = pre.split(None, 1)[1].strip()
-            if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
-                continue
-            frames = []
-            for sel, fb in _blocks(body):
-                if re.fullmatch(r"(from|to|\d+(\.\d+)?%)(\s*,\s*(from|to|\d+(\.\d+)?%))*", sel.strip()):
-                    ds = [d.replace(" !important", "") for d in _decls(fb, "pseudo", urls)]
-                    if ds:
-                        frames.append(f"  {sel.strip()} {{ {'; '.join(ds)}; }}")
-            if frames:
-                out.append(f"@keyframes {name} {{\n" + "\n".join(frames) + "\n}")
-                report["animations"] = report.get("animations", 0) + 1
+            if re.fullmatch(r"[A-Za-z0-9_-]+", name):
+                frames_raw.append((name, body))
+            else:
+                dropped += 1
             continue
         if low.startswith("@font-face"):
             fam = re.search(r"font-family\s*:\s*(['\"]?)([A-Za-z0-9 _-]{1,40})\1", body)
             src = re.search(r"src\s*:\s*([^;]+)", body)
             if fam and src:
                 s = urls(src.group(1), FONT)
-                if s and "url(" in s:
+                if s:
                     out.append(f'@font-face {{ font-family: "{fam.group(2)}"; src: {s}; font-display: swap; }}')
                     report["fonts"] = report.get("fonts", 0) + 1
                     continue
@@ -190,16 +245,40 @@ def translate(css: str, base: str, want) -> tuple[str, dict]:
             dropped += 1
             continue
         mapped = {}
-        for sel in pre.split(","):
+        for sel in _split(pre, ","):
             hit = _map_selector(sel)
             if hit:
                 mapped.setdefault(hit[1], []).append(hit[0])
-        if not mapped:
-            dropped += 1
-            continue
+        kept = False
         for kind, sels in mapped.items():
             ds = _decls(body, kind, urls)
-            if ds:
-                out.append(f"{', '.join(dict.fromkeys(sels))} {{ {'; '.join(ds)}; }}")
-                report[kind] = report.get(kind, 0) + 1
+            if not ds:
+                continue
+            out.append(f"{', '.join(dict.fromkeys(sels))} {{ {'; '.join(ds)}; }}")
+            report[kind] = report.get(kind, 0) + 1
+            for a in animations(ds):
+                used_by.setdefault(a, set()).add(kind)
+            kept = True
+        if not kept:
+            dropped += 1
+
+    # keyframes last: one used only by ::before/::after overlays may move and size them (width, top, transform...);
+    # one used by panels, buttons or the page may only change how they look, so an animation can't resize a panel
+    for name, body in frames_raw:
+        kinds = used_by.get(name)
+        if not kinds:
+            dropped += 1
+            continue
+        kind = "frames-pseudo" if kinds == {"pseudo"} else "frames"
+        frames = []
+        for sel, fb in _blocks(body):
+            if re.fullmatch(r"(from|to|\d+(\.\d+)?%)(\s*,\s*(from|to|\d+(\.\d+)?%))*", sel.strip()):
+                ds = [d.replace(" !important", "") for d in _decls(fb, kind, urls)]
+                if ds:
+                    frames.append(f"  {sel.strip()} {{ {'; '.join(ds)}; }}")
+        if frames:
+            out.append(f"@keyframes {name} {{\n" + "\n".join(frames) + "\n}")
+            report["animations"] = report.get("animations", 0) + 1
+        else:
+            dropped += 1
     return "\n".join(out) + "\n", {"kept": report, "dropped": dropped}
