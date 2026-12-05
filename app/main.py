@@ -642,21 +642,47 @@ FLUIDD_SOURCES = {
 }
 
 
+PRINTER_FILE_DEADLINE = 60.0   # seconds to read one theme file from the printer, body included
+
+
 async def _printer_file(client, path: str, cap: int) -> bytes:
-    up = await client.read_file("config", path)
-    data = bytearray()
-    try:
-        async for chunk in up.chunks():
-            data += chunk
-            if len(data) > cap:
+    """A file from the printer's config folder, whole: an HTTP error, a body over cap bytes, a body shorter than its
+    Content-Length or one that takes longer than PRINTER_FILE_DEADLINE raises, so a bad download never becomes a theme."""
+    async def read() -> bytes:
+        up = await client.read_file("config", path)
+        try:
+            if up.status != 200:
+                raise ValueError(f"{path}: the printer answered HTTP {up.status}")
+            declared = up.headers.get("content-length", "")
+            want = int(declared) if declared.isdigit() else None
+            if want is not None and want > cap:
                 raise ValueError(f"{path} is too big")
-    finally:
-        up.close()
-    return bytes(data)
+            data = bytearray()
+            try:
+                async for chunk in up.chunks(limit=cap):
+                    data += chunk
+            except ValueError:
+                raise ValueError(f"{path} is too big") from None
+            if want is not None and len(data) != want:
+                raise ValueError(f"{path} came through incomplete ({len(data)} of {want} bytes)")
+            return bytes(data)
+        finally:
+            up.close()
+    try:
+        return await asyncio.wait_for(read(), PRINTER_FILE_DEADLINE)
+    except asyncio.TimeoutError:
+        raise ValueError(f"{path} took too long to download") from None
+
+
+def _missing(ex: Exception) -> bool:
+    """True when Moonraker said the folder or database entry isn't there, not when it couldn't be reached or refused."""
+    from .printers.moonraker import RPCError
+    return isinstance(ex, RPCError) and bool(re.search(r"does not exist|not found|no such|404", str(ex), re.I))
 
 
 async def printer_theme_import(request: Request):
-    """Translate a printer's Fluidd/Mainsail theme (colour, mode, images, custom.css) into this box's theme."""
+    """Translate a printer's Fluidd/Mainsail theme (colour, mode, images, custom.css) into this box's theme. Nothing on
+    the box changes unless the whole import worked: the new files are written to a folder of their own first."""
     from .core import fluidd_theme
     client, e = _online_client(request)
     if e:
@@ -669,40 +695,51 @@ async def printer_theme_import(request: Request):
         return err("source must be fluidd or mainsail")
     folder, images, label = FLUIDD_SOURCES[source]
     try:
-        names = {f.get("filename", "") for f in (await client.rpc("server.files.get_directory", {"path": f"config/{folder}"},
-                                                                  timeout=10) or {}).get("files", [])}
-    except Exception:
+        listing = await client.rpc("server.files.get_directory", {"path": f"config/{folder}"}, timeout=10) or {}
+        names = {f.get("filename", "") for f in listing.get("files", [])}
+    except Exception as ex:
+        if not _missing(ex):   # a timeout or a refusal isn't "no theme": stop before anything changes
+            return err(f"couldn't read config/{folder} on the printer: {ex or 'timed out'}", 502)
         names = set()
     color = mode = None
-    with contextlib.suppress(Exception):
+    try:
         ui = (await client.rpc("server.database.get_item", {"namespace": source, "key": "uiSettings"}, timeout=10) or {}).get("value") or {}
-        t = ui.get("theme") or {} if source == "fluidd" else ui
-        color = t.get("color") if source == "fluidd" else ui.get("primary")
-        dark = t.get("isDark") if source == "fluidd" else {"dark": True, "light": False}.get(ui.get("mode"))
-        mode = None if dark is None else "dark" if dark else "light"
-    if not names and not color:
-        return err(f"no {label} theme found on this printer (nothing in config/{folder})", 404)
+    except Exception as ex:
+        if not _missing(ex):
+            return err(f"couldn't read {label}'s settings on the printer: {ex or 'timed out'}", 502)
+        ui = {}
+    if isinstance(ui, dict):
+        t = (ui.get("theme") or {}) if source == "fluidd" else ui
+        if isinstance(t, dict):
+            color = t.get("color") if source == "fluidd" else ui.get("primary")
+            dark = t.get("isDark") if source == "fluidd" else {"dark": True, "light": False}.get(ui.get("mode"))
+            mode = None if dark is None else "dark" if dark else "light"
+    color = color.strip() if isinstance(color, str) and THEME_COLOR.match(color.strip()) else None
     files: dict[str, str] = {}   # printer config path -> our file name
+    logo_files = {f"{folder}/{b_}{x}" for b_ in images.get("logo", ()) for x in THEME_IMG} if not with_logo else set()
 
-    def keep(path: str, kinds) -> str | None:
-        if not path.lower().endswith(kinds) or not THEME_PATH.match(path.lstrip(".")):
+    def keep(paths: list[str], kinds) -> list[str] | None:
+        """Our file names for these printer files, all or none (custom.css may not bring the logo back when it's left out)."""
+        new = [p for p in dict.fromkeys(paths) if p not in files]
+        if any(not p.lower().endswith(kinds) or not THEME_PATH.match(p.lstrip(".")) or p in logo_files for p in paths) \
+                or len(files) + len(new) > 20:
             return None
-        if path not in files:
-            if len(files) >= 20:
-                return None
-            files[path] = f"fl-{len(files)}{os.path.splitext(path)[1].lower()}"
-        return files[path]
+        for p in new:
+            files[p] = f"fl-{len(files)}{os.path.splitext(p)[1].lower()}"
+        return [files[p] for p in paths]
     theme = {"source": source, "name": f"{label} theme from {manager.rows.get(client.id, {}).get('name') or 'a printer'}"}
     if mode:
         theme["mode"] = mode
-    if isinstance(color, str) and THEME_COLOR.match(color.strip()):
-        theme["colors"] = {m: {"orange": color.strip()} for m in ("dark", "light")}
+    if color:
+        theme["colors"] = {m: {"orange": color} for m in ("dark", "light")}
     for part, bases in images.items():
         if part == "logo" and not with_logo:
             continue
-        hit = next((b + x for b in bases for x in THEME_IMG if b + x in names), None)
+        hit = next((b_ + x for b_ in bases for x in THEME_IMG if b_ + x in names), None)
         if hit:
-            theme[part] = keep(f"{folder}/{hit}", THEME_IMG)
+            got_name = keep([f"{folder}/{hit}"], THEME_IMG)
+            if got_name:
+                theme[part] = got_name[0]
     report = {"kept": {}, "dropped": 0}
     css = ""
     try:
@@ -719,15 +756,20 @@ async def printer_theme_import(request: Request):
         got = {name: await _printer_file(client, path, 15_000_000) for path, name in files.items()}
     except Exception as ex:
         return err(f"couldn't import the theme: {ex}", 502)
-    THEME_DIR.mkdir(parents=True, exist_ok=True)
-    for f in THEME_DIR.iterdir():
-        f.unlink()
-    for name, data in got.items():
-        (THEME_DIR / name).write_bytes(data)
+    if not (color or mode or got or css.strip()):   # e.g. a folder with only a README: keep the current theme
+        return err(f"no {label} theme found on this printer (nothing usable in config/{folder})", 404)
     if css.strip():
-        (THEME_DIR / "theme.css").write_text(css, encoding="utf-8")
         theme["stylesheet"] = "theme.css"
-    store.save_settings({"ui_theme": theme})
+    try:
+        _replace_theme_dir(got, css if css.strip() else None)
+    except OSError as ex:
+        return err(f"couldn't save the theme on this box: {ex}", 500)
+    try:
+        store.save_settings({"ui_theme": theme})
+    except Exception as ex:   # the files are in place but the setting isn't: put the old files back
+        _restore_theme_dir()
+        return err(f"couldn't save the theme on this box: {ex}", 500)
+    _drop_old_theme_dir()
     return JSONResponse({"theme": theme, "report": {**report, "files": len(got)}})
 
 
@@ -854,6 +896,50 @@ async def ui_sound(request: Request):
     (SOUND_DIR / new).write_bytes(data)
     store.save_settings({"ui_sound": new})
     return JSONResponse({"sound": new})
+THEME_NEW = THEME_DIR.with_name("theme.new")
+THEME_OLD = THEME_DIR.with_name("theme.old")
+
+
+def _rmtree(d: Path):
+    if d.is_dir():
+        for f in d.iterdir():
+            f.unlink()
+        d.rmdir()
+
+
+def _replace_theme_dir(files: dict[str, bytes], css: str | None):
+    """Write the new theme into its own folder, then swap it in for the current one, which is kept as theme.old until
+    _drop_old_theme_dir (or put back by _restore_theme_dir). A failed write leaves the current theme untouched."""
+    _rmtree(THEME_NEW)
+    THEME_NEW.mkdir(parents=True)
+    try:
+        for name, data in files.items():
+            (THEME_NEW / name).write_bytes(data)
+        if css is not None:
+            (THEME_NEW / "theme.css").write_text(css, encoding="utf-8")
+    except OSError:
+        _rmtree(THEME_NEW)
+        raise
+    _rmtree(THEME_OLD)
+    if THEME_DIR.exists():
+        THEME_DIR.rename(THEME_OLD)
+    try:
+        THEME_NEW.rename(THEME_DIR)
+    except OSError:
+        if THEME_OLD.exists():
+            THEME_OLD.rename(THEME_DIR)
+        raise
+
+
+def _restore_theme_dir():
+    if THEME_OLD.exists():
+        _rmtree(THEME_DIR)
+        THEME_OLD.rename(THEME_DIR)
+
+
+def _drop_old_theme_dir():
+    with contextlib.suppress(OSError):
+        _rmtree(THEME_OLD)
 
 
 async def ui_theme(request: Request):
