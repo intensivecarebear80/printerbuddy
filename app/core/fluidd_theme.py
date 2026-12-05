@@ -58,10 +58,13 @@ def _blocks(css: str):
     i, n = 0, len(css)
     while i < n:
         j = i
-        while j < n and css[j] != "{":
+        while j < n and css[j] not in "{;":
             j = _skip_string(css, j) if css[j] in "\"'" else j + 1
         if j >= n:
             return
+        if css[j] == ";":   # a statement at-rule (@charset, @import, @namespace): it has no block, skip it
+            i = j + 1
+            continue
         depth, k = 1, j + 1
         while k < n and depth:
             c = css[k]
@@ -213,11 +216,15 @@ def translate(css: str, base: str, want) -> tuple[str, dict]:
             return None
         return re.sub(r"url\(\0(\d+)\0\)", lambda m: f'url("{names[int(m.group(1))]}")', val)
 
-    def animations(ds: list[str]) -> set[str]:
+    unresolved = set()   # kinds of rule whose animation name can't be read here (var(...)), so may use any keyframes
+
+    def animations(ds: list[str], kind: str) -> set[str]:
         names = set()
         for d in ds:
             prop, _, val = d.partition(":")
             if prop.strip().lower() in ("animation", "animation-name", "-webkit-animation", "-webkit-animation-name"):
+                if "var(" in val.lower():
+                    unresolved.add(kind)
                 names.update(re.findall(r"[A-Za-z_][\w-]*", val.replace("!important", "")))
         return names
 
@@ -256,7 +263,7 @@ def translate(css: str, base: str, want) -> tuple[str, dict]:
                 continue
             out.append(f"{', '.join(dict.fromkeys(sels))} {{ {'; '.join(ds)}; }}")
             report[kind] = report.get(kind, 0) + 1
-            for a in animations(ds):
+            for a in animations(ds, kind):
                 used_by.setdefault(a, set()).add(kind)
             kept = True
         if not kept:
@@ -265,7 +272,7 @@ def translate(css: str, base: str, want) -> tuple[str, dict]:
     # keyframes last: one used only by ::before/::after overlays may move and size them (width, top, transform...);
     # one used by panels, buttons or the page may only change how they look, so an animation can't resize a panel
     for name, body in frames_raw:
-        kinds = used_by.get(name)
+        kinds = used_by.get(name, set()) | unresolved
         if not kinds:
             dropped += 1
             continue

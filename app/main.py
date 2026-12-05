@@ -519,7 +519,7 @@ THEME_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 THEME_PATH = re.compile(r"^[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*$")
 THEME_COLORS = ("bg", "card", "card2", "line", "track", "text", "muted", "purple", "lilac", "orange", "red", "red-text",
                 "bd-panel", "bd-head", "bd-line", "bd-hover", "bd-deep")
-THEME_COLOR = re.compile(r"^(#[0-9a-fA-F]{3,8}|rgba?\([0-9.%,/ ]+\))$")
+THEME_COLOR = re.compile(r"^(#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})|rgba?\([0-9.%,/ ]+\))$")
 THEME_FAMILY = re.compile(r"^[A-Za-z0-9 _-]{1,40}$")
 _themes = {"at": 0.0, "items": []}
 
@@ -756,17 +756,27 @@ async def printer_theme_import(request: Request):
         got = {name: await _printer_file(client, path, 15_000_000) for path, name in files.items()}
     except Exception as ex:
         return err(f"couldn't import the theme: {ex}", 502)
-    if not (color or mode or got or css.strip()):   # e.g. a folder with only a README: keep the current theme
+    # a file that isn't really a picture or font (empty, an error page saved under the name) is left out, with
+    # everything that points at it, so the theme never shows a broken background or loads a bad font
+    for name in [n for n, data in got.items() if not _theme_asset_ok(n, data)]:
+        del got[name]
+        for part in [k for k, v in theme.items() if v == name]:
+            del theme[part]
+        css = re.sub(r'[^;{}]*url\("/api/ui/theme/' + re.escape(name) + r'"\)[^;{}]*;?', "", css)
+        report["dropped"] = report.get("dropped", 0) + 1
+    css = re.sub(r"@font-face\s*\{[^{}]*\}", lambda m: m.group(0) if "src:" in m.group(0) else "", css)
+    css = re.sub(r"[^{}]+\{\s*\}", "", css).strip()   # rules left with nothing in them
+    if not (color or mode or got or css):   # e.g. a folder with only a README and no colour or mode: keep the current theme
         return err(f"no {label} theme found on this printer (nothing usable in config/{folder})", 404)
-    if css.strip():
+    if css:
         theme["stylesheet"] = "theme.css"
     try:
-        _replace_theme_dir(got, css if css.strip() else None)
+        _replace_theme_dir(got, css + "\n" if css else None)
     except OSError as ex:
         return err(f"couldn't save the theme on this box: {ex}", 500)
     try:
         store.save_settings({"ui_theme": theme})
-    except Exception as ex:   # the files are in place but the setting isn't: put the old files back
+    except Exception as ex:   # the files are in place but the setting isn't: put the old files back (or none)
         _restore_theme_dir()
         return err(f"couldn't save the theme on this box: {ex}", 500)
     _drop_old_theme_dir()
@@ -932,9 +942,22 @@ def _replace_theme_dir(files: dict[str, bytes], css: str | None):
 
 
 def _restore_theme_dir():
+    """Undo _replace_theme_dir: the old theme folder back, or, on a first import, no theme folder at all."""
+    _rmtree(THEME_DIR)
     if THEME_OLD.exists():
-        _rmtree(THEME_DIR)
         THEME_OLD.rename(THEME_DIR)
+
+
+THEME_MAGIC = {".png": (b"\x89PNG\r\n\x1a\n",), ".jpg": (b"\xff\xd8\xff",), ".jpeg": (b"\xff\xd8\xff",), ".gif": (b"GIF87a", b"GIF89a"),
+               ".woff2": (b"wOF2",), ".woff": (b"wOFF",), ".ttf": (b"\x00\x01\x00\x00", b"true"), ".otf": (b"OTTO",)}
+
+
+def _theme_asset_ok(name: str, data: bytes) -> bool:
+    """True when data looks like the picture or font its name says (an SVG must have an <svg> element)."""
+    ext = os.path.splitext(name)[1].lower()
+    if ext == ".svg":
+        return b"<svg" in data[:4096].lower()
+    return any(data.startswith(m) for m in THEME_MAGIC.get(ext, ()))
 
 
 def _drop_old_theme_dir():
@@ -1183,6 +1206,8 @@ async def components_list(request: Request):
 
 async def components_action(request: Request):
     """POST {update: core|parts|ai} | {channel} | {part, tier} | {part, dev} | {ai: kind}. Settings changes re-fetch, then restart."""
+    if comp.DOCKER:
+        return JSONResponse({"ok": False, "output": comp.DOCKER_HOW, "restarting": False})
     # every change here restarts Printer Buddy (or the camera streamer), which would lose a timelapse being recorded
     busy = [v["name"] for v in manager.views() if v.get("state") in ("printing", "paused")]
     if busy:

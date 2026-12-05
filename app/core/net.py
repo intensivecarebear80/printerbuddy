@@ -139,7 +139,10 @@ class HTTPStream:
         left = limit
         while True:
             if chunked:
-                n = int((await self._r.readline()).split(b";")[0].strip() or b"0", 16)
+                line = await self._r.readline()
+                if not line:   # the connection closed before the last (zero-size) chunk: the body is incomplete
+                    raise ConnectionError("the body ended early")
+                n = int(line.split(b";")[0].strip() or b"0", 16)
                 if n == 0:
                     return
                 if left is not None and n > left:
