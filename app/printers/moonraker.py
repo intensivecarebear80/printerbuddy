@@ -45,6 +45,10 @@ SUBSCRIBE = {
 SENSOR_PREFIXES = ("temperature_sensor ", "temperature_fan ", "heater_generic ")
 FAN_PREFIXES = ("heater_fan ", "controller_fan ", "fan_generic ")
 EXTRA_HEATER = re.compile(r"extruder\d+")
+TEMP_ONLY_PREFIXES = ("tmc2240 ", "tmc5262 ", "temperature_probe ")
+ENV_PREFIXES = ("aht10 ", "bme280 ", "htu21d ", "sgp40 ", "sht3x ")
+TEMP_ONLY = {"z_thermal_adjust"}
+CHAMBER = re.compile(r"^\S+ (?:.*(?:chamber|cavity|enclosure).*|case)$", re.I)
 OUTPUT_PREFIXES = ("output_pin ", "led ", "neopixel ", "dotstar ", "pca9533 ", "pca9632 ")
 FSENSOR_PREFIXES = ("filament_switch_sensor ", "filament_motion_sensor ")
 MMU_FIELDS = ["enabled", "num_gates", "gate", "tool", "unit", "filament", "filament_pos", "action", "has_bypass", "is_in_print",
@@ -79,8 +83,11 @@ def _pretty(obj: str) -> str:
         return named[obj]
     if obj.startswith("extruder"):
         return f"Nozzle {obj[8:]}"
+    if obj.startswith("tmc"):
+        st = obj.split(" ", 1)[1] if " " in obj else obj
+        return f"{st.removeprefix('stepper_').replace('_', ' ').upper()} driver"
     name = obj.split(" ", 1)[1] if " " in obj else obj
-    return name.replace("_", " ").title()
+    return re.sub(r"\bMcu\b", "MCU", name.replace("_", " ").title())
 
 
 class AuthError(Exception):
@@ -116,6 +123,7 @@ class MoonrakerClient:
         self.webcams: list[dict] = []
         self._cam_woke = 0.0
         self.extras: list[str] = []
+        self.env: dict[str, str] = {}
         self.filament_diameter = 1.75
         self.nozzle_diameter = 0.4
         self.force_move = False
@@ -313,9 +321,14 @@ class MoonrakerClient:
         except (RPCError, asyncio.TimeoutError):
             names = []
         self.extras = [n for n in names
-                       if n.startswith(SENSOR_PREFIXES + FAN_PREFIXES) or n == "fan" or EXTRA_HEATER.fullmatch(n)]
+                       if n.startswith(SENSOR_PREFIXES + FAN_PREFIXES + TEMP_ONLY_PREFIXES) or n in TEMP_ONLY or n == "fan"
+                       or EXTRA_HEATER.fullmatch(n)]
         for n in self.extras:
-            objects[n] = None
+            objects[n] = ["temperature"] if n.startswith(TEMP_ONLY_PREFIXES) or n in TEMP_ONLY else None
+        # humidity / pressure / gas of a temperature_sensor live in a second object named after its sensor chip
+        self.env = {n.split(" ", 1)[1]: n for n in names if n.startswith(ENV_PREFIXES)}
+        for n in self.env.values():
+            objects[n] = ["humidity", "pressure", "gas"]
         if "exclude_object" in names:
             objects["exclude_object"] = None
         if "printer_notices" in names:
@@ -706,6 +719,9 @@ class MoonrakerClient:
 
     def view(self) -> dict:
         s = self.status
+        chamber_obj = next((n for n in self.extras if n.startswith(("temperature_sensor ", "heater_generic ")) and "fan" not in n.lower()
+                            and CHAMBER.search(n) and isinstance(s.get(n), dict)), None)
+        chamber = s.get(chamber_obj, {}) if chamber_obj else {}
         ps = s.get("print_stats", {})
         ds = s.get("display_status", {})
         vs = s.get("virtual_sdcard", {})
@@ -765,6 +781,8 @@ class MoonrakerClient:
             "nozzle_target": s.get(s.get("toolhead", {}).get("extruder") or "extruder", {}).get("target"),
             "bed": s.get("heater_bed", {}).get("temperature"),
             "bed_target": s.get("heater_bed", {}).get("target"),
+            "chamber": chamber.get("temperature"),
+            "chamber_target": chamber.get("target"),
             "has_webcam": self.native_camera is not None or bool(self._snap_cams()),
             **self._layers(ps, meta, s.get("gcode_move", {}).get("gcode_position"), duration),
             "cams": self.cams_info(),
@@ -892,8 +910,15 @@ class MoonrakerClient:
             units.append({"name": "AFC", "first": first, "count": len(rest), "temp": None, "humidity": None})
         if not gates:
             return None
-        return {"enabled": True, "gate": gate, "tool": None, "loaded": bool(cur), "action": a.get("current_state"),
+        view = {"enabled": True, "gate": gate, "tool": None, "loaded": bool(cur), "action": a.get("current_state"),
                 "bypass": bool(a.get("bypass_state")), "units": units, "gates": gates, "afc": True}
+        # Snapmaker U1 (AFC Lite): no per-lane runout, just the firmware's global Auto-Refill and its colour option,
+        # set with SET_PRINT_PREFERENCES AUTO_REPLENISH_FILAMENT / REPLENISH_IGNORE_COLOR
+        ptc = self.status.get("print_task_config")
+        if isinstance(ptc, dict) and "auto_replenish_filament" in ptc:
+            view["refill"] = {"on": bool(ptc.get("auto_replenish_filament")),
+                              "any_color": bool(ptc.get("replenish_ignore_color"))}
+        return view
 
     def cfs_view(self) -> dict | None:
         # Creality K2 CFS: units T1-T4 with slots A-D, shown in the same shape as an MMU (read only, no load / unload commands)
@@ -1091,14 +1116,36 @@ class MoonrakerClient:
     def sensors(self) -> list[dict]:
         out = []
         label = self.tool_heater_labels()
-        for obj in ["extruder", "heater_bed", *self.extras]:
+        def rank(obj):   # nozzles in order, bed, chamber sensors, other heaters, temperature fans, everything else, fans last
+            if obj == "extruder" or EXTRA_HEATER.fullmatch(obj):
+                return (0, int(obj[8:] or 0), "")
+            if obj == "heater_bed":
+                return (1, 0, "")
+            if obj == "fan" or obj.startswith(FAN_PREFIXES):
+                return (6, 0, obj)
+            if obj.startswith(("temperature_sensor ", "heater_generic ")) and "fan" not in obj.lower() and CHAMBER.search(obj):
+                return (2, 0, obj)
+            if obj.startswith("heater_generic "):
+                return (3, 0, obj)
+            if obj.startswith("temperature_fan "):
+                return (4, 0, obj)
+            return (5, 0, obj)
+        for obj in sorted(dict.fromkeys(["extruder", "heater_bed", *self.extras]), key=rank):
             st = self.status.get(obj)
-            if not isinstance(st, dict):
+            # a TMC2240 reports temperature null while its motor is off: keep it, leave out only one with no temperature field
+            if not isinstance(st, dict) or ((obj.startswith(TEMP_ONLY_PREFIXES) or obj in TEMP_ONLY) and "temperature" not in st):
                 continue
             is_fan = obj == "fan" or obj.startswith(FAN_PREFIXES)
+            name = obj.split(" ", 1)[1] if " " in obj else ""
+            if not is_fan and name.startswith("_"):
+                continue
             kind = ("fan" if is_fan else "heater" if "target" in st and not obj.startswith("temperature_fan ")
                     else "sensor")
+            chip = self.env.get(name, "") if obj.startswith("temperature_sensor ") else ""
+            env = self.status.get(chip) or {}
             out.append({"id": obj, "name": label.get(obj) or _pretty(obj), "kind": kind,
                         "temp": st.get("temperature"), "target": st.get("target"),
-                        "power": st.get("power"), "speed": st.get("speed"), "rpm": st.get("rpm")})
+                        "power": st.get("power"), "speed": st.get("speed"), "rpm": st.get("rpm"),
+                        "humidity": env.get("humidity"), "pressure": env.get("pressure"), "gas": env.get("gas"),
+                        "gas_voc": chip.startswith("sgp40 ")})
         return out
