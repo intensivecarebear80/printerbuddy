@@ -50,6 +50,47 @@ Lines changed:
 - `app/core/fluidd_theme.py` — 3–5 header; 48–55 `_skip_string()`; 57, 60–63, 67–71 `_blocks()` skips quoted strings; 77–96 `_split()`; 124–125, 132, 134–135 `:not(.v-btn)`, focus stays focus; 160, 169 `_decls()` splits outside strings, keyframe kinds; 180–181, 184–198 `resolve()` with the `/server/files/config/` prefix; 201–203, 206–207, 209–222 `urls()` all-or-nothing, `animations()`; 228–231, 238, 248, 252, 255–283 keyframes after the rules, selectors split outside brackets, dropped counted
 - `app/core/net.py` — 135–137, 139, 145–146, 150, 153–156 `HTTPStream.chunks(limit=…)`
 - `app/main.py` — 645–647, 649–658, 660–680 `PRINTER_FILE_DEADLINE`, `_printer_file()` checks status, length, size and time, `_missing()`; 684–685, 698–702, 705, 707–717, 719, 721–725, 727–729, 733–734, 738, 740–742 the import stops on read failures, validates the colour, keeps the logo out, picks files all-or-nothing; 759–760, 763–772 nothing usable leaves the theme, saving through a new folder; 776–821 `THEME_NEW`, `THEME_OLD`, `_rmtree()`, `_replace_theme_dir()`, `_restore_theme_dir()`, `_drop_old_theme_dir()`
+################################2026-12-05 sterling m DOCKER################################
+
+## The Docker rebuild message quotes its values and says to wait for prints
+
+The build choices in the rebuild message are quoted for the shell, and the message says to run `up -d` once no printer is printing or paused. *Why:* a value with a space, such as `ui, notify`, broke the copied command, and `up -d` restarts Printer Buddy, which can end a timelapse being recorded.
+
+Lines changed:
+- `app/core/components.py` — 18 import `shlex`; 44 quote the values; 46 wait for prints
+
+################################end of entry################################
+
+################################2026-12-05 sterling m DOCKER################################
+
+## Docker can build with advanced notifications and nightly parts
+
+The Docker build takes `PB_NOTIFY=advanced` for the advanced notifications and `PB_NIGHTLY=ui,notify,timelapse` to take any of those parts from nightly. The rebuild message on the web page now fills in the box's current build choices and says that Printer Buddy itself comes from the checked-out branch. *Why:* advanced notifications and dev builds couldn't be picked on Docker, and running the old message as shown rebuilt with the defaults.
+
+Lines changed:
+- `docker/Dockerfile` — 14–18 the two build settings; 27 write them for the parts download
+- `docker/docker-compose.yml` — 20–21 pass them to the build
+- `app/core/components.py` — 43–46 the rebuild message
+- `docker/README.txt` — 12–14 the new build choices; 23 updating
+
+################################end of entry################################
+
+################################2026-12-05 sterling m DOCKER################################
+
+## The Docker image builds and runs, with a box ID, remote access and AI
+
+The image no longer copies a `ui` folder that isn't in the repository: it downloads the UI, notifications and timelapse parts while it builds, from the `stable` releases, or the nightly ones with `PB_CHANNEL=nightly`. It now includes `bambu-convert`, without which Printer Buddy didn't start. On start, `docker/entrypoint.sh` keeps `printer-buddy.env` in `/data`, writes the container's `PB_*` and `PORT` variables into it, and asks for a box ID if there is none; `PB_REMOTE=on` sets up the share-link tunnel and `off` removes it. If either fails, Printer Buddy starts anyway and tries again at the next start. `PB_AI=lite`, `basic` or `heavy` at build time installs the AI libraries, and the model is downloaded into `/data/ai` at start. `/api/components` works without `git`; updates and part changes from the web page answer with how to rebuild instead. *Why:* the image couldn't be built (#29), and a Docker box had no box ID, share links from outside, AI or updates page.
+
+Lines changed:
+- `docker/Dockerfile` — 3 install curl; 7–9 copy `bambu-convert`, `scripts/common.sh`, the example settings and the entrypoint instead of `ui`; 10–26 channel and AI settings, AI libraries and the parts; 32 start through the entrypoint
+- `docker/entrypoint.sh` — new, 1–35
+- `docker/docker-compose.yml` — 17–19 pass `PB_CHANNEL` and `PB_AI` to the build; 27 `PB_REMOTE`
+- `app/core/components.py` — 42–44 `DOCKER` and the rebuild message; 133–134 core's row on Docker
+- `app/core/updater.py` — 100–103 a missing `git` reads as no answer
+- `app/main.py` — 877–878 changes from the web page on Docker answer with the rebuild message
+- `app/ai/model_download.py` — 24–25 the model's repository on Docker
+- `README.md` — the Docker paragraph taken out after 31; it's in `docker/README.txt`
+- `docker/README.txt` — new, 1–23
 
 ################################end of entry################################
 
