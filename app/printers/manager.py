@@ -39,6 +39,28 @@ PREHEAT_MAX = 4 * 3600   # longest a chamber preheat may take
 TEMP_ALERT_GAP = 2.0   # °C back inside a limit before the same alert can fire again
 
 
+def same_filament(rule: str, loaded: str) -> bool:
+    """True when a loaded filament type is the rule's: "PETG" covers "PETG HF" and "PETG-Basic", not "PET"."""
+    r, x = rule.strip().upper(), loaded.strip().upper()
+    return x == r or (x.startswith(r) and not x[len(r)].isalnum())
+
+
+def print_filaments(client, v: dict) -> set[str]:
+    """Filament types in use now: the active nozzle's (per-nozzle materials, or the MMU lane mapped to it), else the
+    ones the file was sliced for; empty when neither is known."""
+    ext = v.get("active_extruder") or "extruder"
+    idx = int(ext[8:]) if ext.startswith("extruder") and ext[8:].isdigit() else 0
+    for m in v.get("materials") or []:
+        if m.get("index") == idx and m.get("type"):
+            return {m["type"]}
+    mmu = v.get("mmu") or {}
+    for g in mmu.get("gates") or []:
+        if g.get("map") == f"T{idx}" and g.get("material") and g.get("load") is not False:
+            return {g["material"]}
+    sliced = (getattr(client, "_meta", None) or {}).get("filament_type")
+    return {t.strip() for t in sliced.split(";") if t.strip()} if isinstance(sliced, str) else set()
+
+
 def toolchange_text(tc: dict) -> str:
     """"8 tool changes · 4m 12s · ≈3.1 g purge" for a tool-change summary."""
     secs = int(tc.get("secs") or 0)
@@ -399,15 +421,18 @@ class Manager:
         if not rules or v.get("connection") != "online":
             return
         busy = v["state"] in ("printing", "paused")
+        using = print_filaments(client, v) if busy and any(r.get("material") for r in rules) else set()
         for r in rules:
             st = client.status.get(r.get("sensor"))
             t = st.get("temperature") if isinstance(st, dict) else None
             if not isinstance(t, (int, float)):
                 continue
+            # a rule for one filament only counts while that filament is printing (when the printer or file says what it is)
+            off = bool(r.get("printing") and r.get("material") and using and not any(same_filament(r["material"], u) for u in using))
             for kind in ("above", "below"):
                 lim = r.get(kind)
-                key = (client.id, r["sensor"], kind)
-                if not isinstance(lim, (int, float)) or (r.get("printing") and not busy):
+                key = (client.id, r["sensor"], kind, r.get("material") or "")
+                if not isinstance(lim, (int, float)) or (r.get("printing") and not busy) or off:
                     self._temp_fired.pop(key, None)
                     continue
                 # a "below" limit only counts once a print has run 10 minutes (the chamber may still be warming up)
@@ -417,11 +442,11 @@ class Manager:
                 back = t <= lim - TEMP_ALERT_GAP if kind == "above" else t >= lim + TEMP_ALERT_GAP
                 if bad and key not in self._temp_fired:
                     self._temp_fired[key] = time.time()
-                    asyncio.get_running_loop().create_task(self._temp_alert(client.id, r["sensor"], t, lim, kind, v))
+                    asyncio.get_running_loop().create_task(self._temp_alert(client.id, r["sensor"], t, lim, kind, v, r.get("material")))
                 elif back:
                     self._temp_fired.pop(key, None)
 
-    async def _temp_alert(self, pid: int, sensor: str, t: float, lim: float, kind: str, v: dict):
+    async def _temp_alert(self, pid: int, sensor: str, t: float, lim: float, kind: str, v: dict, material: str | None = None):
         row = self.rows.get(pid)
         if not row:
             return
@@ -432,6 +457,8 @@ class Manager:
             return
         title = f"{row['name']}: {label} at {t:.0f}°C ({'over' if kind == 'above' else 'under'} {lim:g}°C)"
         parts = [f"printing {v.get('filename')} · {v['progress'] * 100:.0f}% done" if v["state"] in ("printing", "paused") else "not printing"]
+        if material:
+            parts.append(f"{material} alert")
         await self.notifier.send(title, " · ".join(parts), await self.snapshot(pid))
 
     def _on_toolchanges(self, client: MoonrakerClient, summary: dict):
