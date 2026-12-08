@@ -465,7 +465,7 @@ class MoonrakerClient:
             m = await self._call("server.files.metadata", {"filename": fname}) or {}
             if self._meta_for == fname:
                 self._meta = {k: m.get(k) for k in ("estimated_time", "filament_total", "first_layer_height", "layer_height",
-                                                    "layer_count", "object_height")}
+                                                    "layer_count", "object_height", "filament_type")}
         except Exception:
             pass
 

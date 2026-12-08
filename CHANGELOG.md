@@ -2,6 +2,19 @@
 
 All changes to Printer Buddy, newest first.
 
+################################2026-12-08 intensivecarebear80 thermals/alert-per-filament################################
+
+## A temperature alert can be limited to one filament
+
+A rule with "only while printing" can now name a filament type (`material`, e.g. `PETG`), and then only counts while that filament is printing: on a multi-nozzle printer, the type loaded in the active nozzle (per-nozzle materials, or the MMU lane mapped to it); otherwise the types the file was sliced for. "PETG" covers "PETG HF" and "PETG-Basic", not "PET". When the printer and the file both say nothing about the filament, the rule applies to any print. Two rules for the same sensor and different filaments are tracked separately, and the notification says which filament's alert it is. *Why:* to set limits that only matter for one material, such as a cavity limit for PETG.
+
+Lines changed:
+- `app/printers/manager.py` — 42–63 `same_filament()`, `print_filaments()`; 424, 430–431, 434–435 skip a rule while another filament prints, track it per filament; 445, 449, 460–461 the filament in the notification
+- `app/printers/moonraker.py` — 468 keep the file's `filament_type`
+- `app/main.py` — 1548–1549, 1575–1581 `material` on a rule (with "only while printing")
+
+################################end of entry################################
+
 ################################2026-12-05 intensivecarebear80 themes/fluidd-import-review-2################################
 
 ## Fluidd/Mainsail theme import: the second review

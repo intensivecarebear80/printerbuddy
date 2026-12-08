@@ -1545,7 +1545,8 @@ async def preheat(request: Request):
 
 
 async def temp_alerts(request: Request):
-    """GET: this printer's temperature alert rules and the sensors it has. PUT {rules: [{sensor, above, below, printing}]}."""
+    """GET: this printer's temperature alert rules and the sensors it has. PUT {rules: [{sensor, above, below, printing,
+    material}]}; material (a filament type) only applies with printing, and limits the rule to prints of that filament."""
     pid = _pid(request)
     if pid is None:
         return err("no such printer", 404)
@@ -1571,7 +1572,13 @@ async def temp_alerts(request: Request):
                 lim[k] = float(v)
             if not lim:
                 return err("each rule needs an above or a below limit")
-            out.append({"sensor": r["sensor"], **lim, "printing": bool(r.get("printing"))})
+            mat = r.get("material")
+            if mat not in (None, "") and not (isinstance(mat, str) and re.fullmatch(r"[A-Za-z0-9+ ._-]{1,24}", mat.strip())):
+                return err("material must be a filament type such as PETG")
+            rule = {"sensor": r["sensor"], **lim, "printing": bool(r.get("printing"))}
+            if rule["printing"] and mat:
+                rule["material"] = mat.strip().upper()
+            out.append(rule)
         manager.set_temp_rules(pid, out)
     from .printers.moonraker import _pretty
     return JSONResponse({"rules": manager.temp_rules(pid) if request.method == "GET" else out,
