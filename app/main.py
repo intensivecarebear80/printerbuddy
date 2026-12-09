@@ -1519,8 +1519,9 @@ PLATE_DIR = Path(os.path.dirname(os.path.abspath(os.getenv("DB_PATH", "data/moni
 
 
 async def preheat(request: Request):
-    """GET: the saved preheat command and target. POST {target, command, file?}: run the command, wait for the chamber,
-    then start file if given. DELETE: stop waiting (a command already running on the printer carries on)."""
+    """GET: the saved preheat command, target and bed. POST {target, command, bed?, file?}: set the bed to bed first (if
+    given), run the command, wait for the chamber, then start file if given. {target} and {bed} in the command are
+    replaced. DELETE: stop waiting (a command already running on the printer carries on)."""
     pid = _pid(request)
     if pid is None:
         return err("no such printer", 404)
@@ -1537,8 +1538,15 @@ async def preheat(request: Request):
         return err("command must be one line of G-code, such as CHAMBER_HEAT or CHAMBER_HEAT TARGET={target}")
     if file is not None and (not isinstance(file, str) or len(file) > 1024):
         return err("bad file")
+    bed = b.get("bed")
+    if bed in ("", None):
+        bed = None
+    elif not isinstance(bed, (int, float)) or not 0 <= bed <= 150:
+        return err("bed must be a temperature between 0 and 150 °C, or empty to leave the bed to the command")
+    if bed is None and "{bed}" in command:
+        return err("the command uses {bed}: set a bed temperature")
     try:
-        manager.start_preheat(pid, float(target), command, file)
+        manager.start_preheat(pid, float(target), command, file, None if bed is None else float(bed))
     except ValueError as e:
         return err(str(e), 409)
     return JSONResponse({"ok": True})

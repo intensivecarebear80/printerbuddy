@@ -2,6 +2,18 @@
 
 All changes to Printer Buddy, newest first.
 
+################################2026-12-09 intensivecarebear80 print/preheat-bed################################
+
+## Chamber preheat can set the bed temperature
+
+`POST /api/printers/{id}/preheat` takes an optional `bed` (0–150 °C). When given, the bed is set to it before the heat-up command runs and stays there while the chamber warms, and `{bed}` in the command is replaced by it (`CHAMBER_HEAT CHAMBER={target} BED={bed}`), so a macro can use it instead of a fixed bed temperature. It's saved with the printer's preheat settings. A command using `{bed}` needs a bed temperature. *Why:* a macro that runs the bed at 100 °C to warm the chamber leaves the print waiting for the bed to cool to its own temperature in a hot chamber.
+
+Lines changed:
+- `app/main.py` — 1522–1524, 1541–1547, 1549 `bed` on a preheat
+- `app/printers/manager.py` — 343, 345, 354, 356–359, 375–378 the saved bed, `{bed}` in the command, set the bed before the command runs
+
+################################end of entry################################
+
 ################################2026-12-08 intensivecarebear80 thermals/alert-per-filament################################
 
 ## A temperature alert can be limited to one filament
