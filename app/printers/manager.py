@@ -340,9 +340,9 @@ class Manager:
     # ---- chamber preheat: run the printer's own heat-up command, wait for the chamber, then optionally start a print ----
     def preheat_settings(self, pid: int) -> dict:
         p = (self.store.settings().get("preheat") or {}).get(str(pid)) or {}
-        return {"command": p.get("command") or "CHAMBER_HEAT", "target": p.get("target") or 50}
+        return {"command": p.get("command") or "CHAMBER_HEAT", "target": p.get("target") or 50, "bed": p.get("bed")}
 
-    def start_preheat(self, pid: int, target: float, command: str, file: str | None = None):
+    def start_preheat(self, pid: int, target: float, command: str, file: str | None = None, bed: float | None = None):
         c = self.clients[pid]
         cur = self._preheat.get(pid)
         if cur and cur["phase"] in ("heating", "finishing"):
@@ -351,9 +351,12 @@ class Manager:
         if temp is None:
             raise ValueError("this printer has no chamber sensor")
         allp = self.store.settings().get("preheat") or {}
-        allp[str(pid)] = {"command": command, "target": target}
+        allp[str(pid)] = {"command": command, "target": target, "bed": bed}
         self.store.save_settings({"preheat": allp})
-        st = {"target": target, "command": command.replace("{target}", f"{target:g}"), "file": file, "since": time.time(),
+        cmd = command.replace("{target}", f"{target:g}")
+        if bed is not None:
+            cmd = cmd.replace("{bed}", f"{bed:g}")
+        st = {"target": target, "bed": bed, "command": cmd, "file": file, "since": time.time(),
               "start": temp, "phase": "heating", "error": None}
         self._preheat[pid] = st
         st["task"] = asyncio.get_running_loop().create_task(self._run_preheat(pid, c, st))
@@ -369,6 +372,10 @@ class Manager:
             self._broadcast("printer", self.view(pid))
 
     async def _run_preheat(self, pid: int, c: MoonrakerClient, st: dict):
+        if st["bed"] is not None:
+            # the bed goes to the print's temperature first and stays there while the chamber warms, so the print
+            # doesn't have to wait for a bed the macro ran hotter to cool down in a hot chamber
+            await c._call("printer.gcode.script", {"script": f"SET_HEATER_TEMPERATURE HEATER=heater_bed TARGET={st['bed']:g}"})
         # the command may itself wait for the chamber (TEMPERATURE_WAIT), so it gets up to PREHEAT_MAX to finish
         macro = asyncio.get_running_loop().create_task(c._call("printer.gcode.script", {"script": st["command"]}, timeout=PREHEAT_MAX))
         try:
