@@ -347,7 +347,10 @@ class Manager:
         cur = self._preheat.get(pid)
         if cur and cur["phase"] in ("heating", "finishing"):
             raise ValueError("already preheating")
-        temp = self.view(pid).get("chamber")
+        v = self.view(pid)
+        if v.get("state") in ("printing", "paused"):   # a heat-up macro may home and move the bed: never mid-print
+            raise ValueError("the printer is printing: preheat once the print has finished")
+        temp = v.get("chamber")
         if temp is None:
             raise ValueError("this printer has no chamber sensor")
         allp = self.store.settings().get("preheat") or {}
