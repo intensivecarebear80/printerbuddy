@@ -1519,9 +1519,11 @@ PLATE_DIR = Path(os.path.dirname(os.path.abspath(os.getenv("DB_PATH", "data/moni
 
 
 async def preheat(request: Request):
-    """GET: the saved preheat command, target and bed. POST {target, command, bed?, file?}: set the bed to bed first (if
-    given), run the command, wait for the chamber, then start file if given. {target} and {bed} in the command are
-    replaced. DELETE: stop waiting (a command already running on the printer carries on)."""
+    """GET: the saved preheat. POST {target, command, bed?, finish?, stop?, wait?, file?}: set the bed to bed first (if
+    given), run command, wait (here, not in Klipper) for the chamber, run finish, then start file if given. stop runs if
+    the preheat is stopped, fails or runs out of time (wait, in minutes). finish, stop and wait left out keep the saved
+    ones. {target}, {bed} and {timeout} (the wait, in seconds) in the commands are replaced. DELETE: stop waiting and run
+    the stop command."""
     pid = _pid(request)
     if pid is None:
         return err("no such printer", 404)
@@ -1534,8 +1536,13 @@ async def preheat(request: Request):
     target, command, file = b.get("target"), str(b.get("command") or "").strip(), b.get("file") or None
     if not isinstance(target, (int, float)) or not 20 <= target <= 120:
         return err("target must be a chamber temperature between 20 and 120 °C")
-    if not command or len(command) > 300 or "\n" in command:
-        return err("command must be one line of G-code, such as CHAMBER_HEAT or CHAMBER_HEAT TARGET={target}")
+    cmds = {"command": command}
+    for k in ("finish", "stop"):
+        if b.get(k) is not None:
+            cmds[k] = str(b.get(k)).strip()
+    for k, c in cmds.items():
+        if (k == "command" and not c) or len(c) > 300 or "\n" in c:
+            return err(f"{k} must be one line of G-code, such as CHAMBER_HEAT_START BED_TEMP={{bed}}")
     if file is not None and (not isinstance(file, str) or len(file) > 1024):
         return err("bad file")
     bed = b.get("bed")
@@ -1543,10 +1550,14 @@ async def preheat(request: Request):
         bed = None
     elif not isinstance(bed, (int, float)) or not 0 <= bed <= 150:
         return err("bed must be a temperature between 0 and 150 °C, or empty to leave the bed to the command")
-    if bed is None and "{bed}" in command:
-        return err("the command uses {bed}: set a bed temperature")
+    if bed is None and any("{bed}" in c for c in cmds.values()):
+        return err("a command uses {bed}: set a bed temperature")
+    wait = b.get("wait")
+    if wait is not None and (not isinstance(wait, (int, float)) or not 5 <= wait <= 240):
+        return err("wait must be between 5 and 240 minutes")
     try:
-        manager.start_preheat(pid, float(target), command, file, None if bed is None else float(bed))
+        manager.start_preheat(pid, float(target), command, file, None if bed is None else float(bed),
+                              cmds.get("finish"), cmds.get("stop"), None if wait is None else int(wait))
     except ValueError as e:
         return err(str(e), 409)
     return JSONResponse({"ok": True})
