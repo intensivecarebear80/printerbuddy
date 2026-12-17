@@ -2,6 +2,18 @@
 
 All changes to Printer Buddy, newest first.
 
+################################2026-12-17 intensivecarebear80 print/preheat-start-finish-stop################################
+
+## Chamber preheat: start, when-warm and stop commands, waiting done here
+
+A preheat now has up to three commands: `command` (start), `finish` (run once the chamber reaches the target) and `stop` (run when the preheat is stopped, runs out of time or fails), and `wait` (5–240 minutes, default 60). Printer Buddy waits for the chamber itself, so a start command that only sets things up and returns leaves Klipper free, and the stop command actually reaches the printer (Klipper runs one command at a time, so it couldn't while a start command was still waiting). `{timeout}` in a command is the wait in seconds. Once the bed has been heating, its target dropping to 0 (Klipper's idle timeout, the printer's screen) stops the preheat, runs the stop command and doesn't start the print. All are saved per printer; a POST that leaves out `finish`, `stop` or `wait` keeps the saved ones. A single start command that waits for the chamber itself still works as before. *Why:* "Stop waiting" couldn't stop a heat-up macro that was still waiting inside Klipper.
+
+Lines changed:
+- `app/main.py` — 1522–1526, 1539–1545, 1553–1557, 1559–1560 `finish`, `stop`, `wait` on a preheat
+- `app/printers/manager.py` — 341–342, 344–345, 347–348, 359–362, 364, 366–371, 382, 387–397, 399, 404–406, 412–420, 425–430, 433, 446 the saved commands and wait, `{timeout}`, `_send_stop()`, waiting with a time limit and the bed watch, the finish command, stop on cancel or failure; `PREHEAT_MAX` replaced by the wait
+
+################################end of entry################################
+
 ################################2026-12-17 intensivecarebear80 print/preheat-not-mid-print################################
 
 ## No chamber preheat while printing

@@ -35,7 +35,6 @@ def _event_for(prev: str | None, new: str | None) -> str | None:
     return {"paused": "paused", "complete": "finished", "error": "failed", "cancelled": "cancelled"}.get(new)
 
 
-PREHEAT_MAX = 4 * 3600   # longest a chamber preheat may take
 TEMP_ALERT_GAP = 2.0   # °C back inside a limit before the same alert can fire again
 
 
@@ -339,10 +338,14 @@ class Manager:
 
     # ---- chamber preheat: run the printer's own heat-up command, wait for the chamber, then optionally start a print ----
     def preheat_settings(self, pid: int) -> dict:
+        """The printer's saved preheat: start command, the command once the chamber is warm, the stop command, chamber
+        target, bed temperature (None leaves the bed to the start command) and how long to wait (minutes)."""
         p = (self.store.settings().get("preheat") or {}).get(str(pid)) or {}
-        return {"command": p.get("command") or "CHAMBER_HEAT", "target": p.get("target") or 50, "bed": p.get("bed")}
+        return {"command": p.get("command") or "CHAMBER_HEAT", "finish": p.get("finish") or "", "stop": p.get("stop") or "",
+                "target": p.get("target") or 50, "bed": p.get("bed"), "wait": p.get("wait") or 60}
 
-    def start_preheat(self, pid: int, target: float, command: str, file: str | None = None, bed: float | None = None):
+    def start_preheat(self, pid: int, target: float, command: str, file: str | None = None, bed: float | None = None,
+                      finish: str | None = None, stop: str | None = None, wait: int | None = None):
         c = self.clients[pid]
         cur = self._preheat.get(pid)
         if cur and cur["phase"] in ("heating", "finishing"):
@@ -353,13 +356,19 @@ class Manager:
         temp = v.get("chamber")
         if temp is None:
             raise ValueError("this printer has no chamber sensor")
+        saved = self.preheat_settings(pid)
+        finish = saved["finish"] if finish is None else finish
+        stop = saved["stop"] if stop is None else stop
+        wait = int(wait or saved["wait"])
         allp = self.store.settings().get("preheat") or {}
-        allp[str(pid)] = {"command": command, "target": target, "bed": bed}
+        allp[str(pid)] = {"command": command, "finish": finish, "stop": stop, "target": target, "bed": bed, "wait": wait}
         self.store.save_settings({"preheat": allp})
-        cmd = command.replace("{target}", f"{target:g}")
-        if bed is not None:
-            cmd = cmd.replace("{bed}", f"{bed:g}")
-        st = {"target": target, "bed": bed, "command": cmd, "file": file, "since": time.time(),
+
+        def fill(cmd: str) -> str:
+            cmd = cmd.replace("{target}", f"{target:g}").replace("{timeout}", str(wait * 60))
+            return cmd.replace("{bed}", f"{bed:g}") if bed is not None else cmd
+        st = {"target": target, "bed": bed, "command": fill(command), "finish": fill(finish) if finish else "",
+              "stop": fill(stop) if stop else "", "wait": wait, "file": file, "since": time.time(),
               "start": temp, "phase": "heating", "error": None}
         self._preheat[pid] = st
         st["task"] = asyncio.get_running_loop().create_task(self._run_preheat(pid, c, st))
@@ -370,31 +379,58 @@ class Manager:
         if st and st["phase"] in ("heating", "finishing"):
             st["phase"] = "cancelled"
             st["task"].cancel()
+            self._send_stop(pid, st)
         self._preheat.pop(pid, None)
         if pid in self.rows:
             self._broadcast("printer", self.view(pid))
 
+    def _send_stop(self, pid: int, st: dict):
+        """Run the preheat's stop command, if it has one. It only gets through while Klipper isn't busy with another
+        command, which is why the start command should return at once and leave the waiting to Printer Buddy."""
+        if st.get("stop") and pid in self.clients:
+            async def go():
+                try:
+                    await self.clients[pid]._call("printer.gcode.script", {"script": st["stop"]}, timeout=60)
+                except Exception as e:
+                    log.warning("preheat stop on printer %s: %s", pid, e)
+            asyncio.get_running_loop().create_task(go())
+
     async def _run_preheat(self, pid: int, c: MoonrakerClient, st: dict):
+        limit = st["wait"] * 60
         if st["bed"] is not None:
             # the bed goes to the print's temperature first and stays there while the chamber warms, so the print
             # doesn't have to wait for a bed the macro ran hotter to cool down in a hot chamber
             await c._call("printer.gcode.script", {"script": f"SET_HEATER_TEMPERATURE HEATER=heater_bed TARGET={st['bed']:g}"})
-        # the command may itself wait for the chamber (TEMPERATURE_WAIT), so it gets up to PREHEAT_MAX to finish
-        macro = asyncio.get_running_loop().create_task(c._call("printer.gcode.script", {"script": st["command"]}, timeout=PREHEAT_MAX))
+        # an old-style command may itself wait for the chamber (TEMPERATURE_WAIT), so it gets the whole wait to finish
+        macro = asyncio.get_running_loop().create_task(c._call("printer.gcode.script", {"script": st["command"]}, timeout=limit + 60))
+        bed_on = False
         try:
             while True:
                 await asyncio.sleep(2)
                 if macro.done() and macro.exception():
                     raise RuntimeError(f"{st['command'].split()[0]} failed: {macro.exception()}")
-                t = self.view(pid).get("chamber") if pid in self.rows else None
+                v = self.view(pid) if pid in self.rows else {}
+                t = v.get("chamber")
+                # once the bed has been heating, its target dropping to 0 means it was switched off (Klipper's idle
+                # timeout, the printer's screen, a restart): stop rather than start a print on a cold bed
+                bt = v.get("bed_target")
+                if isinstance(bt, (int, float)) and bt > 0:
+                    bed_on = True
+                elif bed_on and bt == 0 and macro.done():
+                    raise RuntimeError("the bed turned off while waiting (idle timeout?)")
                 reached = t is not None and t >= st["target"] - 0.5
                 st["phase"] = "finishing" if reached and not macro.done() else "heating"
                 if reached and macro.done():
                     break
-                if time.time() - st["since"] > PREHEAT_MAX:
-                    raise RuntimeError("the chamber didn't reach its target within 4 hours")
+                if time.time() - st["since"] > limit:
+                    raise RuntimeError(f"the chamber didn't reach {st['target']:g}°C within {st['wait']} minutes")
                 if pid in self.rows:
                     self._broadcast("printer", self.view(pid))
+            if st["finish"]:
+                st["phase"] = "finishing"
+                if pid in self.rows:
+                    self._broadcast("printer", self.view(pid))
+                await c._call("printer.gcode.script", {"script": st["finish"]}, timeout=600)
             st["phase"] = "ready"
             row = self.rows.get(pid) or {}
             self._broadcast("event", {"id": pid, "event": "preheat_ready", "name": row.get("name"), "target": st["target"]})
@@ -407,6 +443,7 @@ class Manager:
         except Exception as e:
             st["phase"], st["error"] = "failed", str(e)
             log.warning("preheat on printer %s: %s", pid, e)
+            self._send_stop(pid, st)
         if pid in self.rows:
             self._broadcast("printer", self.view(pid))
 
