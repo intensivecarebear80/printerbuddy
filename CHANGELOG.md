@@ -2,6 +2,17 @@
 
 All changes to Printer Buddy, newest first.
 
+################################2026-12-17 intensivecarebear80 print/preheat-not-mid-print################################
+
+## No chamber preheat while printing
+
+Starting a preheat while the printer is printing or paused is refused (409). *Why:* a heat-up macro may home the printer and move the bed, which would ruin the print.
+
+Lines changed:
+- `app/printers/manager.py` — 350–353 refuse a preheat while printing
+
+################################end of entry################################
+
 ################################2026-12-09 intensivecarebear80 print/preheat-bed################################
 
 ## Chamber preheat can set the bed temperature
