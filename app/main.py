@@ -1555,9 +1555,12 @@ async def preheat(request: Request):
     wait = b.get("wait")
     if wait is not None and (not isinstance(wait, (int, float)) or not 5 <= wait <= 240):
         return err("wait must be between 5 and 240 minutes")
+    timelapse = b.get("timelapse")
+    if timelapse is not None and not isinstance(timelapse, bool):
+        return err("timelapse must be true or false")
     try:
         manager.start_preheat(pid, float(target), command, file, None if bed is None else float(bed),
-                              cmds.get("finish"), cmds.get("stop"), None if wait is None else int(wait))
+                              cmds.get("finish"), cmds.get("stop"), None if wait is None else int(wait), timelapse)
     except ValueError as e:
         return err(str(e), 409)
     return JSONResponse({"ok": True})
