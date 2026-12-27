@@ -320,18 +320,21 @@ class Manager:
         p = (self.store.settings().get("preheat") or {}).get(str(pid)) or {}
         return {"command": p.get("command") or "CHAMBER_HEAT", "target": p.get("target") or 50}
 
-    def start_preheat(self, pid: int, target: float, command: str, file: str | None = None):
+    def start_preheat(self, pid: int, target: float, command: str, file: str | None = None, timelapse: bool | None = None):
         c = self.clients[pid]
         cur = self._preheat.get(pid)
         if cur and cur["phase"] in ("heating", "finishing"):
             raise ValueError("already preheating")
-        temp = self.view(pid).get("chamber")
+        v = self.view(pid)
+        if v.get("state") in ("printing", "paused"):   # a heat-up macro may home and move the bed: never mid-print
+            raise ValueError("the printer is printing: preheat once the print has finished")
+        temp = v.get("chamber")
         if temp is None:
             raise ValueError("this printer has no chamber sensor")
         allp = self.store.settings().get("preheat") or {}
         allp[str(pid)] = {"command": command, "target": target}
         self.store.save_settings({"preheat": allp})
-        st = {"target": target, "command": command.replace("{target}", f"{target:g}"), "file": file, "since": time.time(),
+        st = {"target": target, "command": command.replace("{target}", f"{target:g}"), "file": file, "timelapse": timelapse, "since": time.time(),
               "start": temp, "phase": "heating", "error": None}
         self._preheat[pid] = st
         st["task"] = asyncio.get_running_loop().create_task(self._run_preheat(pid, c, st))
@@ -367,6 +370,8 @@ class Manager:
             row = self.rows.get(pid) or {}
             self._broadcast("event", {"id": pid, "event": "preheat_ready", "name": row.get("name"), "target": st["target"]})
             if st["file"]:
+                if st["timelapse"] is not None and getattr(self, "timelapse", None):   # the print dialog's timelapse choice
+                    (self.timelapse.skip.discard if st["timelapse"] else self.timelapse.skip.add)(pid)
                 await c.start_print(st["file"])
                 st["phase"] = "printing"
         except asyncio.CancelledError:
