@@ -345,7 +345,7 @@ class Manager:
                 "target": p.get("target") or 50, "bed": p.get("bed"), "wait": p.get("wait") or 60}
 
     def start_preheat(self, pid: int, target: float, command: str, file: str | None = None, bed: float | None = None,
-                      finish: str | None = None, stop: str | None = None, wait: int | None = None):
+                      finish: str | None = None, stop: str | None = None, wait: int | None = None, timelapse: bool | None = None):
         c = self.clients[pid]
         cur = self._preheat.get(pid)
         if cur and cur["phase"] in ("heating", "finishing"):
@@ -368,7 +368,7 @@ class Manager:
             cmd = cmd.replace("{target}", f"{target:g}").replace("{timeout}", str(wait * 60))
             return cmd.replace("{bed}", f"{bed:g}") if bed is not None else cmd
         st = {"target": target, "bed": bed, "command": fill(command), "finish": fill(finish) if finish else "",
-              "stop": fill(stop) if stop else "", "wait": wait, "file": file, "since": time.time(),
+              "stop": fill(stop) if stop else "", "wait": wait, "file": file, "timelapse": timelapse, "since": time.time(),
               "start": temp, "phase": "heating", "error": None}
         self._preheat[pid] = st
         st["task"] = asyncio.get_running_loop().create_task(self._run_preheat(pid, c, st))
@@ -435,6 +435,8 @@ class Manager:
             row = self.rows.get(pid) or {}
             self._broadcast("event", {"id": pid, "event": "preheat_ready", "name": row.get("name"), "target": st["target"]})
             if st["file"]:
+                if st["timelapse"] is not None and getattr(self, "timelapse", None):   # the print dialog's timelapse choice
+                    (self.timelapse.skip.discard if st["timelapse"] else self.timelapse.skip.add)(pid)
                 await c.start_print(st["file"])
                 st["phase"] = "printing"
         except asyncio.CancelledError:

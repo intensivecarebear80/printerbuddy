@@ -2,6 +2,19 @@
 
 All changes to Printer Buddy, newest first.
 
+################################2026-12-27 intensivecarebear80 print/review-fixes################################
+
+## Preheat keeps the timelapse choice; Happy Hare gates' tool mapping
+
+From Sterling's review of the upstream PRs. `POST /api/printers/{id}/preheat` takes `timelapse` (true/false), applied when the preheat starts the print, so "Preheat the chamber first" keeps the print dialog's timelapse choice. Happy Hare gates now carry their tool mapping (`map`, "T<n>" from `ttg_map`), so a remapped tool is matched to the gate it uses; Happy Hare reports a share left, not grams, so its gates get no low-filament warning. *Why:* review.
+
+Lines changed:
+- `app/main.py` — 1558–1560, 1563 `timelapse` on a preheat
+- `app/printers/manager.py` — 348, 371, 438–439 keep it and apply it when the print starts
+- `app/printers/moonraker.py` — 58, 876–883, 886 `ttg_map` and the gates' tool mapping
+
+################################end of entry################################
+
 ################################2026-12-17 intensivecarebear80 print/preheat-start-finish-stop################################
 
 ## Chamber preheat: start, when-warm and stop commands, waiting done here

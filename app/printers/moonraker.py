@@ -55,7 +55,7 @@ CHAMBER = re.compile(r"^\S+ (?:.*(?:chamber|cavity|enclosure).*|case)$", re.I)
 OUTPUT_PREFIXES = ("output_pin ", "led ", "neopixel ", "dotstar ", "pca9533 ", "pca9632 ")
 FSENSOR_PREFIXES = ("filament_switch_sensor ", "filament_motion_sensor ")
 MMU_FIELDS = ["enabled", "num_gates", "gate", "tool", "unit", "filament", "filament_pos", "action", "has_bypass", "is_in_print",
-              "gate_status", "gate_material", "gate_color", "gate_filament_name", "gate_temperature", "gate_remaining"]
+              "gate_status", "gate_material", "gate_color", "gate_filament_name", "gate_temperature", "gate_remaining", "ttg_map"]
 FEATURES = ("quad_gantry_level", "z_tilt", "bed_mesh", "exclude_object", "firmware_retraction", "probe", "bltouch",
             "safe_z_home", "screws_tilt_adjust")
 
@@ -873,8 +873,17 @@ class MoonrakerClient:
             return c or None
 
         count = len(m.get("gate_status") or []) or int(m.get("num_gates") or 0)
+        # Happy Hare's tool-to-gate map (ttg_map[tool] = gate): each gate gets the first tool mapped to it, as "T<n>",
+        # so a remapped tool is checked against the gate it really uses. gate_remaining is a share, not grams: Happy Hare
+        # doesn't report a spool's weight here, so these gates have no grams.
+        ttg = m.get("ttg_map") if isinstance(m.get("ttg_map"), list) else []
+        tool_of = {}
+        for tool, g in enumerate(ttg):
+            if isinstance(g, int) and g >= 0:
+                tool_of.setdefault(g, tool)
         gates = [{"status": at("gate_status", i), "material": at("gate_material", i) or "", "color": color(at("gate_color", i)),
                   "name": at("gate_filament_name", i) or "", "temp": at("gate_temperature", i),
+                  "map": f"T{tool_of[i]}" if i in tool_of else None,
                   "remaining": r if isinstance(r := at("gate_remaining", i), (int, float)) and r >= 0 else None}
                  for i in range(count)]
         units = []
