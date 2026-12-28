@@ -1396,15 +1396,20 @@ PLATE_DIR = Path(os.path.dirname(os.path.abspath(os.getenv("DB_PATH", "data/moni
 async def preheat(request: Request):
     """GET: the saved preheat command and target. POST {target, command, file?, timelapse?}: run the command, wait for the
     chamber, then start file if given (timelapse: record it or not, as for files/print). Refused while printing.
-    DELETE: stop waiting (a command already running on the printer carries on)."""
+    DELETE (?since=<the run's start time> to aim at that run only): stop waiting (a command already running on the
+    printer carries on)."""
     pid = _pid(request)
     if pid is None:
         return err("no such printer", 404)
     if request.method == "GET":
         return JSONResponse(manager.preheat_settings(pid))
     if request.method == "DELETE":
-        manager.cancel_preheat(pid)
-        return JSONResponse({"ok": True})
+        since = request.query_params.get("since")
+        try:
+            since = float(since) if since else None
+        except ValueError:
+            return err("since must be the preheat's start time")
+        return JSONResponse({"ok": manager.cancel_preheat(pid, since)})
     b = await body(request)
     target, command, file = b.get("target"), str(b.get("command") or "").strip(), b.get("file") or None
     if not isinstance(target, (int, float)) or not 20 <= target <= 120:
