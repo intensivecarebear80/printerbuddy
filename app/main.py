@@ -1523,15 +1523,19 @@ async def preheat(request: Request):
     given), run command, wait (here, not in Klipper) for the chamber, run finish, then start file if given. stop runs if
     the preheat is stopped, fails or runs out of time (wait, in minutes). finish, stop and wait left out keep the saved
     ones. {target}, {bed} and {timeout} (the wait, in seconds) in the commands are replaced. DELETE: stop waiting and run
-    the stop command."""
+    the stop command (?since=<the run's start time> to aim at that run only)."""
     pid = _pid(request)
     if pid is None:
         return err("no such printer", 404)
     if request.method == "GET":
         return JSONResponse(manager.preheat_settings(pid))
     if request.method == "DELETE":
-        manager.cancel_preheat(pid)
-        return JSONResponse({"ok": True})
+        since = request.query_params.get("since")
+        try:
+            since = float(since) if since else None
+        except ValueError:
+            return err("since must be the preheat's start time")
+        return JSONResponse({"ok": manager.cancel_preheat(pid, since)})
     b = await body(request)
     target, command, file = b.get("target"), str(b.get("command") or "").strip(), b.get("file") or None
     if not isinstance(target, (int, float)) or not 20 <= target <= 120:
