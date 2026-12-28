@@ -374,8 +374,12 @@ class Manager:
         st["task"] = asyncio.get_running_loop().create_task(self._run_preheat(pid, c, st))
         self._broadcast("printer", self.view(pid))
 
-    def cancel_preheat(self, pid: int):
+    def cancel_preheat(self, pid: int, since: float | None = None):
+        """Stop (or clear) the preheat. With since, only the run that started then: a Stop or Close pressed for an
+        earlier run leaves a newer one alone."""
         st = self._preheat.get(pid)
+        if st and since is not None and abs(st["since"] - since) > 0.001:
+            return False
         if st and st["phase"] in ("heating", "finishing"):
             st["phase"] = "cancelled"
             st["task"].cancel()
@@ -383,6 +387,7 @@ class Manager:
         self._preheat.pop(pid, None)
         if pid in self.rows:
             self._broadcast("printer", self.view(pid))
+        return True
 
     def _send_stop(self, pid: int, st: dict):
         """Run the preheat's stop command, if it has one. It only gets through while Klipper isn't busy with another

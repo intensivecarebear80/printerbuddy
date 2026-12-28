@@ -2,6 +2,18 @@
 
 All changes to Printer Buddy, newest first.
 
+################################2026-12-28 intensivecarebear80 print/preheat-stop-this-run################################
+
+## Stopping a preheat aims at the run it was pressed for
+
+`DELETE /api/printers/{id}/preheat?since=<start time>` only stops or clears the preheat that started then (the `since` in the printer view's `preheat`); a Stop or Close pressed for an earlier run leaves a newer one alone and answers `{"ok": false}`. Without `since` it acts as before. *Why:* review of the upstream preheat PR: "Close" on a finished preheat could cancel one started meanwhile.
+
+Lines changed:
+- `app/main.py` — 1526, 1533–1538 `since` on DELETE
+- `app/printers/manager.py` — 377–379, 381–382, 390 `cancel_preheat(since=…)`
+
+################################end of entry################################
+
 ################################2026-12-27 intensivecarebear80 print/review-fixes################################
 
 ## Preheat keeps the timelapse choice; Happy Hare gates' tool mapping
